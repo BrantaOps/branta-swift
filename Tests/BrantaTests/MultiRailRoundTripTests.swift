@@ -23,6 +23,9 @@ final class MultiRailRoundTripTests: XCTestCase {
         return "0xAb" + String(repeating: "1", count: 38 - hex.count) + hex
     }
 
+    private static let usdcSolanaRecipient = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA"
+    private static let usdtSolanaRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL"
+
     private static let swappedEvm = "0x" + String(repeating: "9", count: 40)
 
     private func service() -> BrantaService {
@@ -53,6 +56,17 @@ final class MultiRailRoundTripTests: XCTestCase {
             URLQueryItem(name: "branta_secret", value: secret),
         ]
         return "ethereum:\(rail.contract)@\(rail.chainID)/transfer?address=\(recipient)&uint256=1000000&\(components.percentEncodedQuery ?? "")"
+    }
+
+    /// Solana Pay transfer URI for one Solana rail, as a wallet would show it.
+    private func solanaURI(_ type: DestinationType, recipient: String, encrypted: String, secret: String) -> String {
+        let mint = solanaTokenRails.first { $0.type == type }!.mint
+        var components = URLComponents()
+        components.queryItems = [
+            URLQueryItem(name: "branta_id", value: encrypted),
+            URLQueryItem(name: "branta_secret", value: secret),
+        ]
+        return "solana:\(recipient)?spl-token=\(mint)&amount=1&\(components.percentEncodedQuery ?? "")"
     }
 
     private func bitcoinURI(address: String, encrypted: String, secret: String) -> String {
@@ -127,13 +141,46 @@ final class MultiRailRoundTripTests: XCTestCase {
         }
     }
 
-    func testTronTonAndSolanaStillEncryptOnAddPayment() async throws {
+    func testEverySolanaRailRoundTripsThroughSolanaPay() async throws {
+        let svc = service()
+        let cases: [(DestinationType, String, String)] = [
+            (.usdcSolana, Self.usdcSolanaRecipient, Self.usdtSolanaRecipient),
+            (.usdtSolana, Self.usdtSolanaRecipient, Self.usdcSolanaRecipient),
+        ]
+        for (type, recipient, swapped) in cases {
+            let added = try await svc.addPayment(
+                PaymentBuilder().addDestination(recipient, type: type).setTTL(180).build()
+            )
+            let encrypted = added.payment.destinations[0].value
+            XCTAssertEqual(added.payment.destinations[0].type, type, type.rawValue)
+            XCTAssertNotEqual(encrypted, recipient, type.rawValue)
+
+            let match = try await svc.verify(
+                solanaURI(type, recipient: recipient, encrypted: encrypted, secret: added.secret)
+            )
+            XCTAssertEqual(match.status, .match, type.rawValue)
+            XCTAssertEqual(match.matchedDestinations.map(\.type), [type], type.rawValue)
+            XCTAssertEqual(match.matchedDestinations[0].value, recipient, type.rawValue)
+
+            let tampered = try await svc.verify(
+                solanaURI(type, recipient: swapped, encrypted: encrypted, secret: added.secret)
+            )
+            XCTAssertEqual(tampered.status, .tampered, type.rawValue)
+
+            let bare = try await svc.verify(recipient)
+            XCTAssertEqual(bare.status, .unknown, type.rawValue)
+
+            let mint = solanaTokenRails.first { $0.type == type }!.mint
+            let noBranta = try await svc.verify("solana:\(recipient)?spl-token=\(mint)&amount=1")
+            XCTAssertEqual(noBranta.status, .unknown, type.rawValue)
+        }
+    }
+
+    func testTronAndTonStillEncryptOnAddPayment() async throws {
         let svc = service()
         let cases: [(DestinationType, String)] = [
             (.usdtTron, "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"),
             (.usdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"),
-            (.usdtSolana, "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"),
-            (.usdcSolana, "7EqQdEULxWcraVx3mXKFjc84LhCkMGZCkRuDofycyinf"),
         ]
         for (type, address) in cases {
             let added = try await svc.addPayment(PaymentBuilder().addDestination(address, type: type).setTTL(180).build())
@@ -211,6 +258,39 @@ final class MultiRailRoundTripTests: XCTestCase {
         // A USDC scan carrying the USDT ciphertext decrypts the USDT row, but USDC has no matching address.
         let swapped = try await svc.verify(
             transferURI(.usdtEthereum, recipient: Self.swappedEvm, encrypted: encryptedUsdt, secret: added.secret)
+        )
+        XCTAssertEqual(swapped.status, .tampered)
+    }
+
+    func testADualSolanaPaymentBindsOnlyTheScannedToken() async throws {
+        let usdc = Self.usdcSolanaRecipient
+        let usdt = Self.usdtSolanaRecipient
+        let svc = service()
+        let added = try await svc.addPayment(
+            PaymentBuilder()
+                .addDestination(usdc, type: .usdcSolana)
+                .addDestination(usdt, type: .usdtSolana)
+                .setTTL(180)
+                .build()
+        )
+        let encryptedUsdc = added.payment.destinations[0].value
+
+        let matchUsdc = try await svc.verify(
+            solanaURI(.usdcSolana, recipient: usdc, encrypted: encryptedUsdc, secret: added.secret)
+        )
+        XCTAssertEqual(matchUsdc.status, .match)
+        XCTAssertEqual(matchUsdc.matchedDestinations.map(\.type), [.usdcSolana])
+        XCTAssertEqual(matchUsdc.payments[0].destinations.first { $0.type == .usdtSolana }?.isEncrypted, true)
+
+        // A USDT scan carrying the USDC ciphertext decrypts nothing, because the mint names the other rail.
+        let cross = try await svc.verify(
+            solanaURI(.usdtSolana, recipient: usdt, encrypted: encryptedUsdc, secret: added.secret)
+        )
+        XCTAssertEqual(cross.matchedDestinations.map(\.type), [.usdtSolana])
+        XCTAssertEqual(cross.payments[0].destinations.first { $0.type == .usdcSolana }?.isEncrypted, true)
+
+        let swapped = try await svc.verify(
+            solanaURI(.usdcSolana, recipient: usdt, encrypted: encryptedUsdc, secret: added.secret)
         )
         XCTAssertEqual(swapped.status, .tampered)
     }
