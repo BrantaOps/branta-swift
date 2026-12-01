@@ -2,7 +2,7 @@ import Foundation
 
 struct QRDestination {
     var value: String
-    /// Rail this value belongs to. Set for bitcoin and ERC-681 transfers.
+    /// Rail this value belongs to. Set for bitcoin, ERC-681, and Solana Pay transfers.
     var type: DestinationType?
     /// Visible address that participates in the secret-key swap check.
     var secretKey: Bool = false
@@ -14,6 +14,7 @@ struct QRParser {
     var onChainEncryptionSecret = ""
     /// Destination types this scan may decrypt.
     /// ERC-681 sets one type from the chain id and token contract.
+    /// Solana Pay sets one type from the `spl-token` mint.
     /// Bitcoin sets `bitcoinAddress`.
     var expectedSecretKeyTypes: [DestinationType] = []
     /// A payable instruction this SDK cannot bind to a decrypted destination.
@@ -32,6 +33,19 @@ struct QRParser {
         let schemeLower = scheme.lowercased()
         if schemeLower == "ethereum" {
             guard let transfer = parseERC681(text) else {
+                destinations.append(QRDestination(value: text, type: nil))
+                return
+            }
+            destinations.append(QRDestination(value: transfer.address, type: transfer.type, secretKey: true))
+            expectedSecretKeyTypes = [transfer.type]
+            let query = parseQuery(extractQuery(text))
+            onChainEncryptionText = query["branta_id"] ?? ""
+            onChainEncryptionSecret = query["branta_secret"] ?? ""
+            return
+        }
+
+        if schemeLower == "solana" {
+            guard let transfer = parseSolanaPay(text) else {
                 destinations.append(QRDestination(value: text, type: nil))
                 return
             }
@@ -238,4 +252,44 @@ private func parseERC681(_ text: String) -> (type: DestinationType, address: Str
           let type = evmTokenType(chainID: chainID, contract: String(decoding: contract, as: UTF8.self)) else { return nil }
     guard let address = parseQuery(extractQuery(text))["address"], isEVMAddress(address) else { return nil }
     return (type, address)
+}
+
+/// Text of a `solana:` URI between the scheme and the first `?` or `#`, taken raw.
+private func solanaPath(_ text: String) -> [UInt8] {
+    var bytes = Array(text.utf8)
+    if let colon = bytes.firstIndex(of: UInt8(ascii: ":")) {
+        bytes = Array(bytes[(colon + 1)...])
+    }
+    if let cut = bytes.firstIndex(where: { $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") }) {
+        bytes = Array(bytes[..<cut])
+    }
+    return bytes
+}
+
+/// Base58 (no `0`, `O`, `I`, `l`), 32 to 44 characters.
+private func isSolanaAddress(_ bytes: [UInt8]) -> Bool {
+    guard (32...44).contains(bytes.count) else { return false }
+    return bytes.allSatisfy { byte in
+        switch byte {
+        case UInt8(ascii: "1")...UInt8(ascii: "9"),
+             UInt8(ascii: "A")...UInt8(ascii: "H"),
+             UInt8(ascii: "J")...UInt8(ascii: "N"),
+             UInt8(ascii: "P")...UInt8(ascii: "Z"),
+             UInt8(ascii: "a")...UInt8(ascii: "k"),
+             UInt8(ascii: "m")...UInt8(ascii: "z"):
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+/// Solana Pay transfer. `spl-token` selects one destination type, and a missing or unlisted mint is not bound.
+/// The recipient is the base58 path, case-sensitive and raw. A URL there is a transaction request, which is not bound.
+private func parseSolanaPay(_ text: String) -> (type: DestinationType, address: String)? {
+    let path = solanaPath(text)
+    guard isSolanaAddress(path) else { return nil }
+    guard let mint = parseQuery(extractQuery(text))["spl-token"],
+          let type = solanaTokenType(mint: mint) else { return nil }
+    return (type, String(decoding: path, as: UTF8.self))
 }

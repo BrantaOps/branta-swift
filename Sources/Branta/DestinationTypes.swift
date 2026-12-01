@@ -49,11 +49,32 @@ func evmTokenType(chainID: Int, contract: String) -> DestinationType? {
     return evmTokenRails.first { $0.chainID == chainID && $0.contract == needle }?.type
 }
 
+/// A Solana Pay `solana:<recipient>?spl-token=<mint>` rail.
+struct SolanaTokenRail {
+    /// Base58, so lookup is case-sensitive.
+    let mint: String
+    let type: DestinationType
+}
+
+/// The `spl-token` mint selects one destination type.
+let solanaTokenRails: [SolanaTokenRail] = [
+    SolanaTokenRail(mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", type: .usdcSolana),
+    SolanaTokenRail(mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", type: .usdtSolana),
+]
+
+func solanaTokenType(mint: String) -> DestinationType? {
+    solanaTokenRails.first { $0.mint == mint }?.type
+}
+
+/// Solana addresses are case-sensitive base58.
+func isSolanaType(_ type: DestinationType) -> Bool {
+    solanaTokenRails.contains { $0.type == type }
+}
+
 /// Address rails `addPayment` encrypts with one UUID secret.
-/// Tron, TON, and Solana are included because `addPayment` still encrypts them.
-/// They have no verify URI.
+/// Tron and TON are included so POST still works. They have no verify URI.
 private let uuidSecretDestinationTypes: Set<DestinationType> = Set(
-    [.bitcoinAddress, .usdtTron, .usdtTon, .usdtSolana, .usdcSolana] + evmTokenRails.map(\.type)
+    [.bitcoinAddress, .usdtTron, .usdtTon] + evmTokenRails.map(\.type) + solanaTokenRails.map(\.type)
 )
 
 /// Address rails encrypted with a random `branta_secret` (not a derived key).
@@ -90,7 +111,10 @@ func derivedKeyType(of value: String) -> DestinationType? {
     return nil
 }
 
-func addressesMatch(_ a: String, _ b: String) -> Bool {
+func addressesMatch(_ a: String, _ b: String, caseSensitive: Bool = false) -> Bool {
+    // Solana addresses are base58, so compare them exactly. Skip the bech32 and 0x folds:
+    // a base58 address can begin with "bc1".
+    if caseSensitive { return a == b }
     func isBech32(_ value: String) -> Bool {
         let lower = value.lowercased()
         return lower.hasPrefix("bc1") || lower.hasPrefix("tb1") || lower.hasPrefix("bcrt1")

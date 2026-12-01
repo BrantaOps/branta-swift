@@ -818,6 +818,236 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(client.gets.isEmpty)
     }
 
+    // MARK: Solana Pay
+
+    private let solanaUSDCMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    private let solanaUSDTMint = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+    private let usdcSolanaRecipient = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA"
+    private let usdtSolanaRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL"
+    private let bc1LookingSolanaRecipient = "bc1Q7xqzJ8nVdh2YtqkRw3PfLmTs6BaUe9GcXz"
+
+    private func solanaMint(for type: DestinationType) -> String {
+        solanaTokenRails.first { $0.type == type }!.mint
+    }
+
+    /// Solana Pay transfer URI for one Solana rail, with the Branta params.
+    private func solanaURI(
+        _ type: DestinationType,
+        _ recipient: String,
+        encrypted: String,
+        secret: String = "the-secret",
+        amount: String = "1"
+    ) -> String {
+        "solana:\(recipient)?spl-token=\(solanaMint(for: type))&amount=\(amount)&branta_id=\(encrypted)&branta_secret=\(secret)"
+    }
+
+    func testEverySolanaRailMatchesAndReturnsTheScannedType() async throws {
+        for (type, recipient) in [(DestinationType.usdcSolana, usdcSolanaRecipient), (.usdtSolana, usdtSolanaRecipient)] {
+            client.gets.removeAll()
+            client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: type)])] }
+            aes.decryptImpl = { value, secret in
+                XCTAssertEqual(value, "cipher")
+                XCTAssertEqual(secret, "the-secret")
+                return recipient
+            }
+            let result = try await service.verify(solanaURI(type, recipient, encrypted: "enc-\(type.rawValue)"))
+            XCTAssertEqual(result.status, .match, type.rawValue)
+            XCTAssertEqual(client.gets, ["enc-\(type.rawValue)"], type.rawValue)
+            XCTAssertEqual(result.matchedDestinations.map(\.type), [type], type.rawValue)
+            XCTAssertEqual(result.matchedDestinations.map(\.value), [recipient], type.rawValue)
+        }
+    }
+
+    func testSolanaAmountIsNotPartOfTheMatch() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdcSolana)])] }
+        aes.decryptImpl = { _, _ in self.usdcSolanaRecipient }
+        for amount in ["1", "0.000001", "999999999999"] {
+            let result = try await service.verify(
+                solanaURI(.usdcSolana, usdcSolanaRecipient, encrypted: "enc", amount: amount)
+            )
+            XCTAssertEqual(result.status, .match, amount)
+        }
+    }
+
+    func testSolanaSwappedRecipientIsTampered() async throws {
+        for (type, recipient, other) in [
+            (DestinationType.usdcSolana, usdcSolanaRecipient, usdtSolanaRecipient),
+            (.usdtSolana, usdtSolanaRecipient, usdcSolanaRecipient),
+        ] {
+            client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: type)])] }
+            aes.decryptImpl = { _, _ in recipient }
+            let result = try await service.verify(solanaURI(type, other, encrypted: "enc"))
+            XCTAssertEqual(result.status, .tampered, type.rawValue)
+            XCTAssertTrue(result.matchedDestinations.isEmpty, type.rawValue)
+        }
+    }
+
+    func testSolanaRecipientIsCaseSensitive() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdcSolana)])] }
+        aes.decryptImpl = { _, _ in self.usdcSolanaRecipient }
+        // Fold one letter, so the result is still valid base58 and still binds.
+        let lowerFirst = "h" + usdcSolanaRecipient.dropFirst()
+        let upperThird = String(usdcSolanaRecipient.prefix(2)) + "Y" + String(usdcSolanaRecipient.dropFirst(3))
+        for changed in [lowerFirst, upperThird] {
+            XCTAssertNotEqual(changed, usdcSolanaRecipient)
+            XCTAssertEqual(QRParser(solanaURI(.usdcSolana, changed, encrypted: "e")).destination, changed)
+            let result = try await service.verify(solanaURI(.usdcSolana, changed, encrypted: "enc"))
+            XCTAssertEqual(result.status, .tampered, changed)
+            XCTAssertTrue(result.matchedDestinations.isEmpty, changed)
+        }
+    }
+
+    func testASolanaRecipientThatStartsWithBc1IsComparedExactly() async throws {
+        let recipient = bc1LookingSolanaRecipient
+        XCTAssertEqual(QRParser(solanaURI(.usdtSolana, recipient, encrypted: "e")).destination, recipient)
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdtSolana)])] }
+        aes.decryptImpl = { _, _ in recipient }
+
+        let exact = try await service.verify(solanaURI(.usdtSolana, recipient, encrypted: "enc"))
+        XCTAssertEqual(exact.status, .match)
+        XCTAssertEqual(exact.matchedDestinations.map(\.value), [recipient])
+
+        let folded = recipient.replacingOccurrences(of: "Q", with: "q")
+        XCTAssertNotEqual(folded, recipient)
+        let tampered = try await service.verify(solanaURI(.usdtSolana, folded, encrypted: "enc"))
+        XCTAssertEqual(tampered.status, .tampered)
+        XCTAssertTrue(tampered.matchedDestinations.isEmpty)
+    }
+
+    func testSolanaSchemeAndKeysAreCaseInsensitive() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdtSolana)])] }
+        aes.decryptImpl = { _, _ in self.usdtSolanaRecipient }
+        let result = try await service.verify(
+            "SOLANA:\(usdtSolanaRecipient)?SPL-TOKEN=\(solanaUSDTMint)&Branta_Id=enc&BRANTA_SECRET=the-secret"
+        )
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(client.gets, ["enc"])
+    }
+
+    func testAUSDCSolanaScanAgainstAUSDTOnlyPaymentIsUnknownWithoutDecrypting() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher-usdt", id: "zk-usdt", type: .usdtSolana)])] }
+        aes.decryptImpl = { _, _ in self.usdtSolanaRecipient }
+        let result = try await service.verify(solanaURI(.usdcSolana, usdtSolanaRecipient, encrypted: "enc-usdt"))
+        XCTAssertEqual(result.status, .unknown)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+        XCTAssertTrue(aes.decryptCalls.isEmpty)
+    }
+
+    func testASolanaScanDoesNotMatchAnEVMOnlyPayment() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher-eth", id: "zk-eth", type: .usdtEthereum)])] }
+        aes.decryptImpl = { _, _ in self.usdtEthereumAddr }
+        let result = try await service.verify(solanaURI(.usdtSolana, usdtSolanaRecipient, encrypted: "enc-eth"))
+        XCTAssertEqual(result.status, .unknown)
+        XCTAssertTrue(aes.decryptCalls.isEmpty)
+    }
+
+    func testASolanaDualRailPaymentBindsOnlyTheScannedRail() async throws {
+        let dualRail = {
+            Payment(destinations: [
+                self.encrypted("cipher-usdt", id: "zk-usdt", type: .usdtSolana),
+                self.encrypted("cipher-usdc", id: "zk-usdc", type: .usdcSolana),
+            ])
+        }
+        aes.decryptImpl = { value, _ in
+            value == "cipher-usdt" ? self.usdtSolanaRecipient : self.usdcSolanaRecipient
+        }
+        // Both scans send the same branta_id. Only the token named by the mint binds.
+        client.getImpl = { _, _ in [dualRail()] }
+        let usdt = try await service.verify(solanaURI(.usdtSolana, usdtSolanaRecipient, encrypted: "enc"))
+        XCTAssertEqual(usdt.status, .match)
+        XCTAssertEqual(usdt.matchedDestinations.map(\.type), [.usdtSolana])
+        XCTAssertEqual(usdt.matchedDestinations.map(\.value), [usdtSolanaRecipient])
+        XCTAssertFalse(usdt.payments[0].destinations[0].isEncrypted)
+        XCTAssertTrue(usdt.payments[0].destinations[1].isEncrypted)
+        XCTAssertEqual(usdt.payments[0].destinations[1].value, "cipher-usdc")
+
+        client.getImpl = { _, _ in [dualRail()] }
+        let usdc = try await service.verify(solanaURI(.usdcSolana, usdcSolanaRecipient, encrypted: "enc"))
+        XCTAssertEqual(usdc.status, .match)
+        XCTAssertEqual(usdc.matchedDestinations.map(\.type), [.usdcSolana])
+        XCTAssertEqual(usdc.matchedDestinations.map(\.value), [usdcSolanaRecipient])
+        XCTAssertTrue(usdc.payments[0].destinations[0].isEncrypted)
+        XCTAssertFalse(usdc.payments[0].destinations[1].isEncrypted)
+
+        client.getImpl = { _, _ in [dualRail()] }
+        let swapped = try await service.verify(solanaURI(.usdtSolana, usdcSolanaRecipient, encrypted: "enc"))
+        XCTAssertEqual(swapped.status, .tampered)
+    }
+
+    func testASolanaScanLeavesASiblingBitcoinRailEncrypted() async throws {
+        client.getImpl = { _, _ in
+            [Payment(destinations: [
+                self.encrypted("cipher-btc", id: "zk-btc", type: .bitcoinAddress),
+                self.encrypted("cipher-usdt", id: "zk-usdt", type: .usdtSolana),
+            ])]
+        }
+        aes.decryptImpl = { value, _ in
+            value == "cipher-usdt" ? self.usdtSolanaRecipient : self.addr
+        }
+        let result = try await service.verify(solanaURI(.usdtSolana, usdtSolanaRecipient, encrypted: "enc"))
+        XCTAssertEqual(result.status, .match)
+        XCTAssertTrue(result.payments[0].destinations[0].isEncrypted)
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.usdtSolana])
+    }
+
+    func testSolanaFormsThatDoNotBindAreUnknownWithoutAGet() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdtSolana)])] }
+        aes.decryptImpl = { _, _ in self.usdtSolanaRecipient }
+        let query = "branta_id=enc&branta_secret=the-secret"
+        let forms = [
+            // Native SOL.
+            "solana:\(usdtSolanaRecipient)?amount=1&\(query)",
+            // Mint not listed, or listed with the wrong case.
+            "solana:\(usdtSolanaRecipient)?spl-token=\(usdtSolanaRecipient)&\(query)",
+            "solana:\(usdtSolanaRecipient)?spl-token=\(solanaUSDTMint.lowercased())&\(query)",
+            "solana:\(usdtSolanaRecipient)?spl-token=\(solanaUSDTMint.uppercased())&\(query)",
+            // Transaction request.
+            "solana:https://example.com/pay?spl-token=\(solanaUSDTMint)&\(query)",
+            // Recipient forms that do not bind.
+            "solana:/\(usdtSolanaRecipient)?spl-token=\(solanaUSDTMint)&\(query)",
+            "solana://\(usdtSolanaRecipient)?spl-token=\(solanaUSDTMint)&\(query)",
+            "solana:?spl-token=\(solanaUSDTMint)&\(query)",
+            "solana:\(usdtSolanaRecipient.dropLast())0?spl-token=\(solanaUSDTMint)&\(query)",
+            "solana:\(String(repeating: "1", count: 31))?spl-token=\(solanaUSDTMint)&\(query)",
+            "solana:\(String(repeating: "1", count: 45))?spl-token=\(solanaUSDTMint)&\(query)",
+            // Wrong scheme.
+            "sol:\(usdtSolanaRecipient)?spl-token=\(solanaUSDTMint)&\(query)",
+        ]
+        for form in forms {
+            let result = try await service.verify(form)
+            XCTAssertEqual(result.status, .unknown, form)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
+    func testSolanaWithoutBrantaParamsIsUnknownWithoutAGet() async throws {
+        for type in [DestinationType.usdcSolana, .usdtSolana] {
+            let result = try await service.verify(
+                "solana:\(usdtSolanaRecipient)?spl-token=\(solanaMint(for: type))&amount=1"
+            )
+            XCTAssertEqual(result.status, .unknown, type.rawValue)
+            let partial = try await service.verify(
+                "solana:\(usdtSolanaRecipient)?spl-token=\(solanaMint(for: type))&branta_id=enc"
+            )
+            XCTAssertEqual(partial.status, .unknown, type.rawValue)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
+    func testUnparseableSolanaInputIsUnknownAndDoesNotThrow() async throws {
+        let result = try await service.verify("solana://[bad/transfer")
+        XCTAssertEqual(result.status, .unknown)
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
+    func testBareSolanaAddressesAreUnknownWithoutAGet() async throws {
+        for address in [usdcSolanaRecipient, usdtSolanaRecipient, solanaUSDCMint, bc1LookingSolanaRecipient] {
+            let result = try await service.verify(address)
+            XCTAssertEqual(result.status, .unknown, address)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
     // MARK: addPayment
 
     func testAddPaymentEncryptsSecretKeyRailsWithGeneratedSecret() async throws {

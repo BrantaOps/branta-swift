@@ -312,6 +312,150 @@ final class QRParserTests: XCTestCase {
         }
     }
 
+    private let solanaUSDCMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    private let solanaUSDTMint = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+    private let solanaRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL"
+
+    func testSolanaPayTransferBindsTheRecipientAndOneToken() {
+        for (mint, type) in [(solanaUSDCMint, DestinationType.usdcSolana), (solanaUSDTMint, .usdtSolana)] {
+            let parser = QRParser(
+                "solana:\(solanaRecipient)?spl-token=\(mint)&amount=1.5&branta_id=abc%2Bdef%3D&branta_secret=1234"
+            )
+            XCTAssertEqual(parser.destination, solanaRecipient, type.rawValue)
+            XCTAssertEqual(parser.destinationType, type)
+            XCTAssertEqual(parser.destinations.count, 1)
+            XCTAssertTrue(parser.destinations[0].secretKey)
+            XCTAssertEqual(parser.expectedSecretKeyTypes, [type])
+            XCTAssertEqual(parser.onChainEncryptionText, "abc+def=")
+            XCTAssertEqual(parser.onChainEncryptionSecret, "1234")
+            XCTAssertFalse(parser.hasUnverifiableInstruction)
+        }
+    }
+
+    func testEverySolanaRailBindsTheRecipientAndOneType() {
+        for rail in solanaTokenRails {
+            let parser = QRParser(
+                "solana:\(solanaRecipient)?spl-token=\(rail.mint)&branta_id=a&branta_secret=b"
+            )
+            XCTAssertEqual(parser.destination, solanaRecipient, rail.type.rawValue)
+            XCTAssertEqual(parser.destinationType, rail.type, rail.type.rawValue)
+            XCTAssertEqual(parser.expectedSecretKeyTypes, [rail.type], rail.type.rawValue)
+        }
+    }
+
+    func testSolanaPayAmountIsNotPartOfTheBinding() {
+        for amount in ["1", "0.000001", "999999999999", "abc", ""] {
+            let parser = QRParser(
+                "solana:\(solanaRecipient)?spl-token=\(solanaUSDCMint)&amount=\(amount)&label=x&memo=y"
+            )
+            XCTAssertEqual(parser.destination, solanaRecipient, amount)
+            XCTAssertEqual(parser.destinationType, .usdcSolana, amount)
+            XCTAssertEqual(parser.destinations.count, 1, amount)
+            XCTAssertFalse(parser.hasUnverifiableInstruction, amount)
+        }
+    }
+
+    func testSolanaPaySchemeAndQueryKeysAreCaseInsensitive() {
+        let parser = QRParser(
+            "SOLANA:\(solanaRecipient)?SPL-TOKEN=\(solanaUSDTMint)&Branta_Id=abc&BRANTA_SECRET=1234"
+        )
+        XCTAssertEqual(parser.destination, solanaRecipient)
+        XCTAssertEqual(parser.destinationType, .usdtSolana)
+        XCTAssertEqual(parser.onChainEncryptionText, "abc")
+        XCTAssertEqual(parser.onChainEncryptionSecret, "1234")
+        XCTAssertEqual(QRParser("Solana:\(solanaRecipient)?spl-token=\(solanaUSDCMint)").destinationType, .usdcSolana)
+    }
+
+    func testSolanaPayFirstRepeatedKeyWins() {
+        let parser = QRParser(
+            "solana:\(solanaRecipient)?spl-token=\(solanaUSDTMint)&spl-token=\(solanaUSDCMint)&branta_id=ID1&branta_id=ID2&branta_secret=SEC1&branta_secret=SEC2"
+        )
+        XCTAssertEqual(parser.destinationType, .usdtSolana)
+        XCTAssertEqual(parser.onChainEncryptionText, "ID1")
+        XCTAssertEqual(parser.onChainEncryptionSecret, "SEC1")
+    }
+
+    func testSolanaPayParamsInTheFragmentAreNotRead() {
+        let hashed = QRParser(
+            "solana:\(solanaRecipient)?spl-token=\(solanaUSDCMint)#&branta_id=abc&branta_secret=1234"
+        )
+        XCTAssertEqual(hashed.destinationType, .usdcSolana)
+        XCTAssertEqual(hashed.onChainEncryptionText, "")
+
+        // A "?" inside the fragment is not a query, so there is no mint and nothing binds.
+        let fragmentQuery = QRParser(
+            "solana:\(solanaRecipient)#?spl-token=\(solanaUSDCMint)&branta_id=a&branta_secret=b"
+        )
+        XCTAssertNil(fragmentQuery.destinationType)
+        XCTAssertTrue(fragmentQuery.expectedSecretKeyTypes.isEmpty)
+        XCTAssertEqual(fragmentQuery.onChainEncryptionText, "")
+
+        let trailing = QRParser(
+            "solana:\(solanaRecipient)?spl-token=\(solanaUSDCMint)&branta_id=a&branta_secret=b#amount=2"
+        )
+        XCTAssertEqual(trailing.destination, solanaRecipient)
+        XCTAssertEqual(trailing.onChainEncryptionSecret, "b")
+    }
+
+    func testSolanaPayFormsThatDoNotBind() {
+        let query = "branta_id=abc&branta_secret=1234"
+        let forms = [
+            // Native SOL has no spl-token.
+            "solana:\(solanaRecipient)?amount=1&\(query)",
+            "solana:\(solanaRecipient)?\(query)",
+            "solana:\(solanaRecipient)&\(query)",
+            // Mints that are not listed, or that differ only in case.
+            "solana:\(solanaRecipient)?spl-token=\(solanaRecipient)&\(query)",
+            "solana:\(solanaRecipient)?spl-token=\(solanaUSDTMint.lowercased())&\(query)",
+            "solana:\(solanaRecipient)?spl-token=\(solanaUSDTMint.uppercased())&\(query)",
+            "solana:\(solanaRecipient)?spl-token=&\(query)",
+            // Transaction request.
+            "solana:https://example.com/pay?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana:https%3A%2F%2Fexample.com%2Fpay?spl-token=\(solanaUSDCMint)&\(query)",
+            // Recipient is empty, has a leading slash, or is not base58.
+            "solana:?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana:/\(solanaRecipient)?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana://\(solanaRecipient)?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana:\(solanaRecipient.dropLast())0?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana:\(solanaRecipient.dropLast())O?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana:\(solanaRecipient.dropLast())I?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana:\(solanaRecipient.dropLast())l?spl-token=\(solanaUSDCMint)&\(query)",
+            // A percent-encoded path is not decoded.
+            "solana:\(solanaRecipient.dropLast())%4C?spl-token=\(solanaUSDCMint)&\(query)",
+            // Recipient length outside 32 to 44.
+            "solana:\(String(repeating: "1", count: 31))?spl-token=\(solanaUSDCMint)&\(query)",
+            "solana:\(String(repeating: "1", count: 45))?spl-token=\(solanaUSDCMint)&\(query)",
+            // Wrong scheme.
+            "sol:\(solanaRecipient)?spl-token=\(solanaUSDCMint)&\(query)",
+        ]
+        for uri in forms {
+            let parser = QRParser(uri)
+            XCTAssertNil(parser.destinationType, uri)
+            XCTAssertEqual(parser.destination, uri, uri)
+            XCTAssertTrue(parser.expectedSecretKeyTypes.isEmpty, uri)
+            XCTAssertEqual(parser.onChainEncryptionText, "", uri)
+            XCTAssertEqual(parser.onChainEncryptionSecret, "", uri)
+            XCTAssertFalse(parser.destinations[0].secretKey, uri)
+        }
+    }
+
+    func testSolanaPayRecipientLengthBoundsBind() {
+        for length in [32, 44] {
+            let recipient = String(repeating: "A", count: length)
+            let parser = QRParser("solana:\(recipient)?spl-token=\(solanaUSDCMint)&branta_id=a&branta_secret=b")
+            XCTAssertEqual(parser.destination, recipient, "\(length)")
+            XCTAssertEqual(parser.destinationType, .usdcSolana, "\(length)")
+        }
+    }
+
+    func testUnparseableSolanaPayIsAnUntypedDestination() {
+        let parser = QRParser("solana://[bad/transfer")
+        XCTAssertNil(parser.destinationType)
+        XCTAssertEqual(parser.destination, "solana://[bad/transfer")
+        XCTAssertTrue(parser.expectedSecretKeyTypes.isEmpty)
+        XCTAssertEqual(parser.onChainEncryptionText, "")
+    }
+
     func testEVMTokenRailsCoverFiveNetworksWithOneTypeEach() {
         XCTAssertEqual(Set(evmTokenRails.map(\.chainID)), [1, 137, 8453, 42161, 56])
         XCTAssertEqual(evmTokenRails.count, 10)
@@ -332,13 +476,48 @@ final class QRParserTests: XCTestCase {
         XCTAssertNil(evmTokenType(chainID: 42170, contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831"))
     }
 
-    func testIsSecretKeyAddressTypeCoversBitcoinEVMRailsAndPostOnlyTypes() {
+    func testSolanaTokenRailsHaveOneTypePerMint() {
+        XCTAssertEqual(solanaTokenRails.count, 2)
+        XCTAssertEqual(Set(solanaTokenRails.map(\.type)), [.usdcSolana, .usdtSolana])
+        XCTAssertEqual(Set(solanaTokenRails.map(\.mint)).count, 2)
+    }
+
+    func testSolanaTokenTypeSelectsByExactMint() {
+        XCTAssertEqual(solanaTokenType(mint: solanaUSDCMint), .usdcSolana)
+        XCTAssertEqual(solanaTokenType(mint: solanaUSDTMint), .usdtSolana)
+        // Mints are base58, so case matters.
+        XCTAssertNil(solanaTokenType(mint: solanaUSDCMint.lowercased()))
+        XCTAssertNil(solanaTokenType(mint: solanaUSDTMint.uppercased()))
+        XCTAssertNil(solanaTokenType(mint: ""))
+        XCTAssertNil(solanaTokenType(mint: solanaRecipient))
+    }
+
+    func testIsSolanaTypeCoversOnlyTheSolanaRails() {
+        XCTAssertTrue(isSolanaType(.usdcSolana))
+        XCTAssertTrue(isSolanaType(.usdtSolana))
+        for type in [DestinationType.bitcoinAddress, .usdtTron, .usdtTon, .usdtPolygon, .usdcEthereum] {
+            XCTAssertFalse(isSolanaType(type), type.rawValue)
+        }
+    }
+
+    func testAddressesMatchCaseSensitiveSkipsTheBech32AndHexFolds() {
+        XCTAssertTrue(addressesMatch("bc1QABC", "bc1qabc"))
+        XCTAssertFalse(addressesMatch("bc1QABC", "bc1qabc", caseSensitive: true))
+        XCTAssertTrue(addressesMatch("0xAB", "0Xab"))
+        XCTAssertFalse(addressesMatch("0xAB", "0xab", caseSensitive: true))
+        XCTAssertTrue(addressesMatch("bc1QABC", "bc1QABC", caseSensitive: true))
+    }
+
+    func testIsSecretKeyAddressTypeCoversBitcoinEVMSolanaRailsAndPostOnlyTypes() {
         XCTAssertTrue(isSecretKeyAddressType(.bitcoinAddress))
         for rail in evmTokenRails {
             XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
         }
-        // Tron, TON, and Solana still encrypt on addPayment. They have no verify URI.
-        for type in [DestinationType.usdtTron, .usdtTon, .usdtSolana, .usdcSolana] {
+        for rail in solanaTokenRails {
+            XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
+        }
+        // Tron and TON still encrypt on addPayment. They have no verify URI.
+        for type in [DestinationType.usdtTron, .usdtTon] {
             XCTAssertTrue(isSecretKeyAddressType(type), type.rawValue)
         }
         XCTAssertFalse(isSecretKeyAddressType(.bolt11))
