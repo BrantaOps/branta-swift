@@ -32,34 +32,14 @@ struct QRParser {
         }
 
         let schemeLower = scheme.lowercased()
-        if schemeLower == "ethereum" {
-            guard let transfer = parseERC681(text) else {
-                destinations.append(QRDestination(value: text, type: nil))
-                return
+        if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" {
+            let transfer: (type: DestinationType, address: String)?
+            switch schemeLower {
+            case "ethereum": transfer = parseERC681(text)
+            case "solana": transfer = parseSolanaPay(text)
+            default: transfer = parseTron(text)
             }
-            destinations.append(QRDestination(value: transfer.address, type: transfer.type, secretKey: true))
-            expectedSecretKeyTypes = [transfer.type]
-            let query = parseQuery(extractQuery(text))
-            onChainEncryptionText = query["branta_id"] ?? ""
-            onChainEncryptionSecret = query["branta_secret"] ?? ""
-            return
-        }
-
-        if schemeLower == "solana" {
-            guard let transfer = parseSolanaPay(text) else {
-                destinations.append(QRDestination(value: text, type: nil))
-                return
-            }
-            destinations.append(QRDestination(value: transfer.address, type: transfer.type, secretKey: true))
-            expectedSecretKeyTypes = [transfer.type]
-            let query = parseQuery(extractQuery(text))
-            onChainEncryptionText = query["branta_id"] ?? ""
-            onChainEncryptionSecret = query["branta_secret"] ?? ""
-            return
-        }
-
-        if schemeLower == "tron" {
-            guard let transfer = parseTron(text) else {
+            guard let transfer = transfer else {
                 destinations.append(QRDestination(value: text, type: nil))
                 return
             }
