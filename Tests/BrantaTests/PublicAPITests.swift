@@ -2,13 +2,15 @@ import XCTest
 import Branta
 
 /// Consumer-surface lock. Uses `import Branta` (not `@testable`) so only public API compiles.
-/// The rail tables (`evmTokenRails`, `solanaTokenRails`) and their helpers (`evmTokenType`,
-/// `solanaTokenType`, `isSolanaType`, `isSecretKeyAddressType`) are internal. Referencing one here
-/// would not compile, which is why none appears in this file.
+/// The rail tables (`evmTokenRails`, `solanaTokenRails`, `tronTokenRails`) and their helpers
+/// (`evmTokenType`, `solanaTokenType`, `tronTokenType`, `isSolanaType`, `isTronType`,
+/// `isSecretKeyAddressType`) are internal. Referencing one here would not compile, which is why
+/// none appears in this file.
 final class PublicAPITests: XCTestCase {
     func testConsumerTypesAreReachable() {
         XCTAssertEqual(DestinationType.usdtEthereum.rawValue, "usdt_ethereum")
         XCTAssertEqual(DestinationType.usdcSolana.rawValue, "usdc_solana")
+        XCTAssertEqual(DestinationType.usdtTron.rawValue, "usdt_tron")
         XCTAssertEqual(DestinationType.usdtTon.rawValue, "usdt_ton")
         XCTAssertEqual(DestinationType.usdtBase.rawValue, "usdt_base")
         XCTAssertEqual(DestinationType.usdcBase.rawValue, "usdc_base")

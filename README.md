@@ -33,7 +33,7 @@ let result = try await service.verify(input) // scanned QR or pasted text
 switch result.status {
 case .match:
     // Show the card for result.payments[0]. Link it to result.verifyURL.
-    // For EVM stablecoins, token is on result.matchedDestinations[i].type. Pay from that list.
+    // For stablecoin URIs (ERC-681, Solana Pay, and `tron:`), the token is on result.matchedDestinations[i].type. Pay from that list.
 case .unknown:
     // Not in Branta. Show nothing.
 case .tampered:
@@ -67,7 +67,7 @@ let added = try await service.addPayment(payment)
 // Link the sender to added.verifyURL.
 ```
 
-`addPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types). Pass the type for stablecoins. A bare address is not auto-detected. `usdtTron` and `usdtTon` also encrypt and post, but no URI verifies them.
+`addPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types). Pass the type for stablecoins. A bare address is not auto-detected. `usdtTon` also encrypts and posts, but no URI verifies it.
 
 `setChildPlatform` and `Payment.childPlatform` are the deprecated old names for `setBrand` and `Payment.brand`. They still work, but the request always sends `brand`.
 
