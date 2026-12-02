@@ -26,6 +26,9 @@ final class MultiRailRoundTripTests: XCTestCase {
     private static let usdcSolanaRecipient = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA"
     private static let usdtSolanaRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL"
 
+    private static let tronRecipient = "TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV"
+    private static let tronSwapped = "TD5gsCwxykWsLN9aPrq2TAfNjByuZKYp4E"
+
     private static let swappedEvm = "0x" + String(repeating: "9", count: 40)
 
     private func service() -> BrantaService {
@@ -67,6 +70,17 @@ final class MultiRailRoundTripTests: XCTestCase {
             URLQueryItem(name: "branta_secret", value: secret),
         ]
         return "solana:\(recipient)?spl-token=\(mint)&amount=1&\(components.percentEncodedQuery ?? "")"
+    }
+
+    /// `tron:` transfer URI for the Tron rail, as a wallet would show it.
+    private func tronURI(_ type: DestinationType, recipient: String, encrypted: String, secret: String) -> String {
+        let contract = tronTokenRails.first { $0.type == type }!.contract
+        var components = URLComponents()
+        components.queryItems = [
+            URLQueryItem(name: "branta_id", value: encrypted),
+            URLQueryItem(name: "branta_secret", value: secret),
+        ]
+        return "tron:\(recipient)?token=\(contract)&\(components.percentEncodedQuery ?? "")"
     }
 
     private func bitcoinURI(address: String, encrypted: String, secret: String) -> String {
@@ -176,20 +190,46 @@ final class MultiRailRoundTripTests: XCTestCase {
         }
     }
 
-    func testTronAndTonStillEncryptOnAddPayment() async throws {
+    func testEveryTronRailRoundTripsThroughTronURI() async throws {
         let svc = service()
-        let cases: [(DestinationType, String)] = [
-            (.usdtTron, "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"),
-            (.usdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"),
-        ]
-        for (type, address) in cases {
-            let added = try await svc.addPayment(PaymentBuilder().addDestination(address, type: type).setTTL(180).build())
+        for rail in tronTokenRails {
+            let type = rail.type
+            let added = try await svc.addPayment(
+                PaymentBuilder().addDestination(Self.tronRecipient, type: type).setTTL(180).build()
+            )
+            let encrypted = added.payment.destinations[0].value
             XCTAssertEqual(added.payment.destinations[0].type, type, type.rawValue)
-            XCTAssertNotEqual(added.payment.destinations[0].value, address, type.rawValue)
-            // No verify URI exists for these rails, so a bare address stays unknown.
-            let bare = try await svc.verify(address)
+            XCTAssertNotEqual(encrypted, Self.tronRecipient, type.rawValue)
+
+            let match = try await svc.verify(
+                tronURI(type, recipient: Self.tronRecipient, encrypted: encrypted, secret: added.secret)
+            )
+            XCTAssertEqual(match.status, .match, type.rawValue)
+            XCTAssertEqual(match.matchedDestinations.map(\.type), [type], type.rawValue)
+            XCTAssertEqual(match.matchedDestinations[0].value, Self.tronRecipient, type.rawValue)
+
+            let tampered = try await svc.verify(
+                tronURI(type, recipient: Self.tronSwapped, encrypted: encrypted, secret: added.secret)
+            )
+            XCTAssertEqual(tampered.status, .tampered, type.rawValue)
+
+            let bare = try await svc.verify(Self.tronRecipient)
             XCTAssertEqual(bare.status, .unknown, type.rawValue)
+
+            let noBranta = try await svc.verify("tron:\(Self.tronRecipient)?token=\(rail.contract)")
+            XCTAssertEqual(noBranta.status, .unknown, type.rawValue)
         }
+    }
+
+    func testTonStillEncryptsOnAddPaymentButHasNoVerifyURI() async throws {
+        let svc = service()
+        let address = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"
+        let added = try await svc.addPayment(PaymentBuilder().addDestination(address, type: .usdtTon).setTTL(180).build())
+        XCTAssertEqual(added.payment.destinations[0].type, .usdtTon)
+        XCTAssertNotEqual(added.payment.destinations[0].value, address)
+        // No verify URI exists for this rail, so a bare address stays unknown.
+        let bare = try await svc.verify(address)
+        XCTAssertEqual(bare.status, .unknown)
     }
 
     func testDerivedKeyRailsRoundTrip() async throws {

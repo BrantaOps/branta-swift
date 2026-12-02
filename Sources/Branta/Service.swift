@@ -256,7 +256,7 @@ public final class BrantaService {
             }
             decryptedExpectedRail = true
             // A decrypted value that is not the scanned address stays encrypted.
-            if !expectedOnChainAddress.isEmpty && !addressesMatch(decrypted, expectedOnChainAddress, caseSensitive: isSolanaType(type)) {
+            if !expectedOnChainAddress.isEmpty && !addressesMatch(decrypted, expectedOnChainAddress, caseSensitive: isSolanaType(type) || isTronType(type)) {
                 continue
             }
             if !expectedOnChainAddress.isEmpty { onChainBound = true }

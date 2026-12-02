@@ -1048,6 +1048,160 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(client.gets.isEmpty)
     }
 
+    // MARK: Tron
+
+    private let tronContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+    private let swappedTronAddr = "TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV"
+
+    /// `tron:` transfer URI with the Branta params. A nil contract leaves out `token` (native TRX).
+    private func tronURI(
+        _ recipient: String,
+        contract: String?,
+        encrypted: String = "enc-tron",
+        secret: String = "the-secret",
+        extra: String = ""
+    ) -> String {
+        let token = contract.map { "token=\($0)&" } ?? ""
+        return "tron:\(recipient)?\(token)\(extra)branta_id=\(encrypted)&branta_secret=\(secret)"
+    }
+
+    private func stubTronPayment() {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdtTron)])] }
+        aes.decryptImpl = { _, _ in self.usdtTronAddr }
+    }
+
+    func testTronUSDTMatchesAndReturnsTheScannedType() async throws {
+        client.getImpl = { lookup, _ in
+            XCTAssertEqual(lookup, "enc-tron")
+            return [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdtTron)])]
+        }
+        aes.decryptImpl = { value, secret in
+            XCTAssertEqual(value, "cipher")
+            XCTAssertEqual(secret, "the-secret")
+            return self.usdtTronAddr
+        }
+        let result = try await service.verify(tronURI(usdtTronAddr, contract: tronContract))
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(client.gets, ["enc-tron"])
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.usdtTron])
+        XCTAssertEqual(result.matchedDestinations.map(\.value), [usdtTronAddr])
+        XCTAssertEqual(result.payments[0].destinations[0].value, usdtTronAddr)
+        XCTAssertFalse(result.payments[0].destinations[0].isEncrypted)
+    }
+
+    func testTronAmountIsNotPartOfTheMatch() async throws {
+        stubTronPayment()
+        for extra in ["", "amount=1&", "amount=999999&"] {
+            let result = try await service.verify(tronURI(usdtTronAddr, contract: tronContract, extra: extra))
+            XCTAssertEqual(result.status, .match, extra)
+        }
+    }
+
+    func testTronSwappedRecipientIsTampered() async throws {
+        stubTronPayment()
+        let result = try await service.verify(tronURI(swappedTronAddr, contract: tronContract))
+        XCTAssertEqual(result.status, .tampered)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+    }
+
+    func testTronRecipientDifferingOnlyByCaseIsTampered() async throws {
+        stubTronPayment()
+        // Fold one letter, so the result is still valid base58 and still binds.
+        let changed = usdtTronAddr.replacingOccurrences(of: "y", with: "Y")
+        XCTAssertNotEqual(changed, usdtTronAddr)
+        XCTAssertEqual(QRParser(tronURI(changed, contract: tronContract)).destination, changed)
+        let result = try await service.verify(tronURI(changed, contract: tronContract))
+        XCTAssertEqual(result.status, .tampered)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+    }
+
+    func testTronSchemeAndKeysAreCaseInsensitive() async throws {
+        stubTronPayment()
+        let result = try await service.verify(
+            "TRON:\(usdtTronAddr)?TOKEN=\(tronContract)&Branta_Id=enc-tron&BRANTA_SECRET=the-secret"
+        )
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(client.gets, ["enc-tron"])
+    }
+
+    func testTronMatchLeavesSiblingRailsEncrypted() async throws {
+        client.getImpl = { _, _ in
+            [Payment(destinations: [
+                self.encrypted("cipher-btc", id: "zk-btc", type: .bitcoinAddress),
+                self.encrypted("cipher-tron", id: "zk-tron", type: .usdtTron),
+                self.encrypted("cipher-sol", id: "zk-sol", type: .usdtSolana),
+            ])]
+        }
+        aes.decryptImpl = { value, _ in value == "cipher-tron" ? self.usdtTronAddr : self.addr }
+        let result = try await service.verify(tronURI(usdtTronAddr, contract: tronContract))
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.usdtTron])
+        XCTAssertTrue(result.payments[0].destinations[0].isEncrypted)
+        XCTAssertFalse(result.payments[0].destinations[1].isEncrypted)
+        XCTAssertTrue(result.payments[0].destinations[2].isEncrypted)
+        XCTAssertEqual(aes.decryptCalls.count, 1)
+    }
+
+    func testATronScanAgainstAnEVMOnlyPaymentIsUnknownWithoutDecrypting() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher-eth", id: "zk-eth", type: .usdtEthereum)])] }
+        aes.decryptImpl = { _, _ in self.usdtEthereumAddr }
+        let result = try await service.verify(tronURI(usdtTronAddr, contract: tronContract))
+        XCTAssertEqual(result.status, .unknown)
+        XCTAssertTrue(aes.decryptCalls.isEmpty)
+    }
+
+    func testTronFormsThatDoNotBindAreUnknownWithoutAGet() async throws {
+        stubTronPayment()
+        let forms = [
+            // Native TRX.
+            tronURI(usdtTronAddr, contract: nil),
+            tronURI(usdtTronAddr, contract: nil, extra: "amount=1&"),
+            // Contract not listed, or listed with the wrong case.
+            tronURI(usdtTronAddr, contract: usdtTronAddr),
+            tronURI(usdtTronAddr, contract: tronContract.lowercased()),
+            tronURI(usdtTronAddr, contract: ""),
+            // Recipient is not a Tron address.
+            tronURI("not-a-tron-address", contract: tronContract),
+            tronURI("https://example.com/pay", contract: tronContract),
+            tronURI("", contract: tronContract),
+            tronURI(String(usdtTronAddr.dropFirst()), contract: tronContract),
+            tronURI("B" + usdtTronAddr.dropFirst(), contract: tronContract),
+            tronURI(usdtPolygonAddr, contract: tronContract),
+            // Slashes are not stripped, and the recipient is not percent-decoded.
+            tronURI("/\(usdtTronAddr)", contract: tronContract),
+            tronURI("//\(usdtTronAddr)", contract: tronContract),
+            tronURI("\(usdtTronAddr)/", contract: tronContract),
+            tronURI("%54" + usdtTronAddr.dropFirst(), contract: tronContract),
+        ]
+        for form in forms {
+            let result = try await service.verify(form)
+            XCTAssertEqual(result.status, .unknown, form)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+        XCTAssertTrue(aes.decryptCalls.isEmpty)
+    }
+
+    func testTronWithoutBrantaParamsIsUnknownWithoutAGet() async throws {
+        stubTronPayment()
+        for uri in [
+            "tron:\(usdtTronAddr)?token=\(tronContract)&amount=1",
+            "tron:\(usdtTronAddr)?token=\(tronContract)",
+            "tron:\(usdtTronAddr)",
+        ] {
+            let result = try await service.verify(uri)
+            XCTAssertEqual(result.status, .unknown, uri)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
+    func testBareTronAddressIsUnknownWithoutAGet() async throws {
+        for address in [usdtTronAddr, swappedTronAddr, tronContract] {
+            let result = try await service.verify(address)
+            XCTAssertEqual(result.status, .unknown, address)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
     // MARK: addPayment
 
     func testAddPaymentEncryptsSecretKeyRailsWithGeneratedSecret() async throws {

@@ -456,6 +456,105 @@ final class QRParserTests: XCTestCase {
         XCTAssertEqual(parser.onChainEncryptionText, "")
     }
 
+    private let tronContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+    private let tronRecipient = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+
+    func testTronTransferBindsTheRecipientAndOneType() {
+        for rail in tronTokenRails {
+            let parser = QRParser(
+                "tron:\(tronRecipient)?token=\(rail.contract)&amount=50.0&branta_id=abc%2Bdef%3D&branta_secret=sec"
+            )
+            XCTAssertEqual(parser.destination, tronRecipient, rail.type.rawValue)
+            XCTAssertEqual(parser.destinationType, rail.type)
+            XCTAssertEqual(parser.destinations.count, 1)
+            XCTAssertTrue(parser.destinations[0].secretKey)
+            XCTAssertEqual(parser.expectedSecretKeyTypes, [rail.type])
+            XCTAssertEqual(parser.onChainEncryptionText, "abc+def=")
+            XCTAssertEqual(parser.onChainEncryptionSecret, "sec")
+            XCTAssertFalse(parser.hasUnverifiableInstruction)
+        }
+    }
+
+    func testTronKeepsRecipientCaseAndFirstRepeatedKeyWinsAndFragmentIsNotRead() {
+        let parser = QRParser(
+            "TRON:\(tronRecipient)?TOKEN=\(tronContract)&token=\(tronRecipient)&branta_id=id&branta_secret=sec#token=\(tronRecipient)"
+        )
+        XCTAssertEqual(parser.destination, tronRecipient)
+        XCTAssertEqual(parser.destinationType, .usdtTron)
+        XCTAssertEqual(parser.onChainEncryptionText, "id")
+
+        let hashed = QRParser("tron:\(tronRecipient)?token=\(tronContract)#&branta_id=abc&branta_secret=1234")
+        XCTAssertEqual(hashed.destinationType, .usdtTron)
+        XCTAssertEqual(hashed.onChainEncryptionText, "")
+
+        // A "?" inside the fragment is not a query, so there is no token and nothing binds.
+        let fragmentQuery = QRParser("tron:\(tronRecipient)#?token=\(tronContract)&branta_id=a&branta_secret=b")
+        XCTAssertNil(fragmentQuery.destinationType)
+        XCTAssertTrue(fragmentQuery.expectedSecretKeyTypes.isEmpty)
+    }
+
+    func testTronFormsThatDoNotBind() {
+        let query = "branta_id=abc&branta_secret=1234"
+        let forms = [
+            // Native TRX has no token.
+            "tron:\(tronRecipient)?amount=50.0&\(query)",
+            "tron:\(tronRecipient)?\(query)",
+            // Contracts that are not listed, or that differ only in case.
+            "tron:\(tronRecipient)?token=\(tronRecipient)&\(query)",
+            "tron:\(tronRecipient)?token=\(tronContract.lowercased())&\(query)",
+            "tron:\(tronRecipient)?token=\(tronContract.uppercased())&\(query)",
+            "tron:\(tronRecipient)?token=&\(query)",
+            // Recipient is a URL, short, empty, missing its first character, or does not start with T.
+            "tron:https://example.com/pay?token=\(tronContract)&\(query)",
+            "tron:short?token=\(tronContract)&\(query)",
+            "tron:?token=\(tronContract)&\(query)",
+            "tron:\(tronRecipient.dropFirst())?token=\(tronContract)&\(query)",
+            "tron:B\(tronRecipient.dropFirst())?token=\(tronContract)&\(query)",
+            "tron:\(tronRecipient)A?token=\(tronContract)&\(query)",
+            // Not base58.
+            "tron:\(tronRecipient.dropLast())0?token=\(tronContract)&\(query)",
+            "tron:\(tronRecipient.dropLast())l?token=\(tronContract)&\(query)",
+            // Slashes are not stripped, and the path is not percent-decoded.
+            "tron:/\(tronRecipient)?token=\(tronContract)&\(query)",
+            "tron://\(tronRecipient)?token=\(tronContract)&\(query)",
+            "tron:\(tronRecipient)/?token=\(tronContract)&\(query)",
+            "tron:%54\(tronRecipient.dropFirst())?token=\(tronContract)&\(query)",
+            // Wrong scheme.
+            "trx:\(tronRecipient)?token=\(tronContract)&\(query)",
+        ]
+        for uri in forms {
+            let parser = QRParser(uri)
+            XCTAssertNil(parser.destinationType, uri)
+            XCTAssertEqual(parser.destination, uri, uri)
+            XCTAssertTrue(parser.expectedSecretKeyTypes.isEmpty, uri)
+            XCTAssertEqual(parser.onChainEncryptionText, "", uri)
+            XCTAssertEqual(parser.onChainEncryptionSecret, "", uri)
+            XCTAssertFalse(parser.destinations[0].secretKey, uri)
+        }
+    }
+
+    func testTronTokenRailsHaveOneTypePerContract() {
+        XCTAssertEqual(tronTokenRails.count, 1)
+        XCTAssertEqual(tronTokenRails.map(\.type), [.usdtTron])
+        XCTAssertEqual(tronTokenRails.map(\.contract), [tronContract])
+    }
+
+    func testTronTokenTypeSelectsByExactContract() {
+        XCTAssertEqual(tronTokenType(contract: tronContract), .usdtTron)
+        // Contracts are base58, so case matters.
+        XCTAssertNil(tronTokenType(contract: tronContract.lowercased()))
+        XCTAssertNil(tronTokenType(contract: tronContract.uppercased()))
+        XCTAssertNil(tronTokenType(contract: ""))
+        XCTAssertNil(tronTokenType(contract: tronRecipient))
+    }
+
+    func testIsTronTypeCoversOnlyTheTronRails() {
+        XCTAssertTrue(isTronType(.usdtTron))
+        for type in [DestinationType.bitcoinAddress, .usdtTon, .usdtSolana, .usdcSolana, .usdtPolygon, .usdcEthereum] {
+            XCTAssertFalse(isTronType(type), type.rawValue)
+        }
+    }
+
     func testEVMTokenRailsCoverFiveNetworksWithOneTypeEach() {
         XCTAssertEqual(Set(evmTokenRails.map(\.chainID)), [1, 137, 8453, 42161, 56])
         XCTAssertEqual(evmTokenRails.count, 10)
@@ -508,7 +607,7 @@ final class QRParserTests: XCTestCase {
         XCTAssertTrue(addressesMatch("bc1QABC", "bc1QABC", caseSensitive: true))
     }
 
-    func testIsSecretKeyAddressTypeCoversBitcoinEVMSolanaRailsAndPostOnlyTypes() {
+    func testIsSecretKeyAddressTypeCoversBitcoinEVMSolanaTronRailsAndPostOnlyTON() {
         XCTAssertTrue(isSecretKeyAddressType(.bitcoinAddress))
         for rail in evmTokenRails {
             XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
@@ -516,10 +615,11 @@ final class QRParserTests: XCTestCase {
         for rail in solanaTokenRails {
             XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
         }
-        // Tron and TON still encrypt on addPayment. They have no verify URI.
-        for type in [DestinationType.usdtTron, .usdtTon] {
-            XCTAssertTrue(isSecretKeyAddressType(type), type.rawValue)
+        for rail in tronTokenRails {
+            XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
         }
+        // TON still encrypts on addPayment. It has no verify URI.
+        XCTAssertTrue(isSecretKeyAddressType(.usdtTon))
         XCTAssertFalse(isSecretKeyAddressType(.bolt11))
         XCTAssertFalse(isSecretKeyAddressType(.arkAddress))
         XCTAssertFalse(isSecretKeyAddressType(.silentPayment))
