@@ -32,20 +32,19 @@ let result = try await service.verify(input) // scanned QR or pasted text
 
 switch result.status {
 case .match:
-    // Show the card for result.payments[0]. Link it to result.verifyURL.
-    // For stablecoin URIs (ERC-681, Solana Pay, and `tron:`), the token is on result.matchedDestinations[i].type. Pay from that list.
+    // verified: result.payments, result.matchedDestinations, result.verifyURL
 case .unknown:
-    // Not in Branta. Show nothing.
+    break
 case .tampered:
-    // Destination was altered. Warn. Do not show a verified card.
+    break
 case .incomplete:
-    // Branta could not complete the check. Tell the user. Do not block send.
+    break
 }
 ```
 
-A logo on the wrong origin throws. Do not treat that as `unknown`.
+A logo domain mismatch throws. It is not a status.
 
-Rules for each status: [Status rules](https://developer.branta.pro/setup/send/status-rules). Supported types: [Destination types](https://developer.branta.pro/destination-types).
+What to show for each status: [Send](https://developer.branta.pro/setup/send). What produces each status: [Status rules](https://developer.branta.pro/setup/send/status-rules).
 
 ## Receive
 
@@ -67,13 +66,11 @@ let added = try await service.addPayment(payment)
 // Link the sender to added.verifyURL.
 ```
 
-`addPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types). Pass the type for stablecoins. A bare address is not auto-detected. `usdtTon` also encrypts and posts, but no URI verifies it.
-
-`setChildPlatform` and `Payment.childPlatform` are the deprecated old names for `setBrand` and `Payment.brand`. They still work, but the request always sends `brand`.
+`addPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types).
 
 ### HMAC signing
 
-If Branta enabled Require HMAC on your platform, create a Secret in Guardrail and set it as `hmacSecret`. The service signs each `addPayment`. Keep it server-side. See [HMAC signing](https://developer.branta.pro/setup/receive/hmac-signing).
+Create a Secret in Guardrail and set it as `hmacSecret`. The service signs each `addPayment`. Keep it server-side. See [HMAC signing](https://developer.branta.pro/setup/receive/hmac-signing).
 
 ```swift
 let service = BrantaService(options: BrantaApiOptions(
