@@ -555,6 +555,126 @@ final class QRParserTests: XCTestCase {
         }
     }
 
+    private let tonMaster = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+    private let tonRecipient = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
+
+    func testTonTransferBindsTheRecipientAndOneType() {
+        for rail in tonTokenRails {
+            let parser = QRParser(
+                "ton://transfer/\(tonRecipient)?jetton=\(rail.master)&amount=5000&text=hello&branta_id=abc%2Bdef%3D&branta_secret=sec"
+            )
+            XCTAssertEqual(parser.destination, tonRecipient, rail.type.rawValue)
+            XCTAssertEqual(parser.destinationType, rail.type)
+            XCTAssertEqual(parser.destinations.count, 1)
+            XCTAssertTrue(parser.destinations[0].secretKey)
+            XCTAssertEqual(parser.expectedSecretKeyTypes, [rail.type])
+            XCTAssertEqual(parser.onChainEncryptionText, "abc+def=")
+            XCTAssertEqual(parser.onChainEncryptionSecret, "sec")
+            XCTAssertFalse(parser.hasUnverifiableInstruction)
+        }
+    }
+
+    func testTonKeepsRecipientCaseAndFirstRepeatedKeyWinsAndFragmentIsNotRead() {
+        let parser = QRParser(
+            "TON://transfer/\(tonRecipient)?JETTON=\(tonMaster)&jetton=\(tonRecipient)&branta_id=id&branta_secret=sec#jetton=\(tonRecipient)"
+        )
+        XCTAssertEqual(parser.destination, tonRecipient)
+        XCTAssertEqual(parser.destinationType, .usdtTon)
+        XCTAssertEqual(parser.onChainEncryptionText, "id")
+
+        let hashed = QRParser("ton://transfer/\(tonRecipient)?jetton=\(tonMaster)#&branta_id=abc&branta_secret=1234")
+        XCTAssertEqual(hashed.destinationType, .usdtTon)
+        XCTAssertEqual(hashed.onChainEncryptionText, "")
+
+        // A "?" inside the fragment is not a query, so there is no jetton and nothing binds.
+        let fragmentQuery = QRParser("ton://transfer/\(tonRecipient)#?jetton=\(tonMaster)&branta_id=a&branta_secret=b")
+        XCTAssertNil(fragmentQuery.destinationType)
+        XCTAssertTrue(fragmentQuery.expectedSecretKeyTypes.isEmpty)
+    }
+
+    func testTonIgnoresTextBinAndExp() {
+        let parser = QRParser(
+            "ton://transfer/\(tonRecipient)?jetton=\(tonMaster)&text=\(tonMaster)&bin=te6cckEBAQEAAgAAAEysuc0%3D&exp=1900000000&amount=1&branta_id=id&branta_secret=sec"
+        )
+        XCTAssertEqual(parser.destinations.count, 1)
+        XCTAssertEqual(parser.destination, tonRecipient)
+        XCTAssertEqual(parser.destinationType, .usdtTon)
+        XCTAssertEqual(parser.expectedSecretKeyTypes, [.usdtTon])
+        XCTAssertFalse(parser.hasUnverifiableInstruction)
+    }
+
+    func testTonFormsThatDoNotBind() {
+        let query = "branta_id=abc&branta_secret=1234"
+        let jetton = "jetton=\(tonMaster)"
+        let forms = [
+            // Native Toncoin has no jetton, and other masters are not listed.
+            "ton://transfer/\(tonRecipient)?amount=5000&\(query)",
+            "ton://transfer/\(tonRecipient)?\(query)",
+            "ton://transfer/\(tonRecipient)?jetton=\(tonRecipient)&\(query)",
+            "ton://transfer/\(tonRecipient)?jetton=\(tonMaster.lowercased())&\(query)",
+            "ton://transfer/\(tonRecipient)?jetton=\(tonMaster.uppercased())&\(query)",
+            "ton://transfer/\(tonRecipient)?jetton=&\(query)",
+            // Recipient is 47 or 49 characters, raw `0:` form, empty, percent-encoded, or not base64url.
+            "ton://transfer/\(tonRecipient.dropFirst())?\(jetton)&\(query)",
+            "ton://transfer/\(tonRecipient)A?\(jetton)&\(query)",
+            "ton://transfer/0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8?\(jetton)&\(query)",
+            "ton://transfer/?\(jetton)&\(query)",
+            "ton://transfer?\(jetton)&\(query)",
+            "ton://transfer/%55\(tonRecipient.dropFirst())?\(jetton)&\(query)",
+            "ton://transfer/\(tonRecipient.dropLast())+?\(jetton)&\(query)",
+            "ton://transfer/\(tonRecipient.dropLast())=?\(jetton)&\(query)",
+            // Trailing slash, extra path segments, double slash, leading slash.
+            "ton://transfer/\(tonRecipient)/?\(jetton)&\(query)",
+            "ton://transfer/\(tonRecipient)/extra?\(jetton)&\(query)",
+            "ton://transfer//\(tonRecipient)?\(jetton)&\(query)",
+            "ton:///transfer/\(tonRecipient)?\(jetton)&\(query)",
+            // Host is not exactly lowercase `transfer`, or has userinfo or a port.
+            "ton://send/\(tonRecipient)?\(jetton)&\(query)",
+            "ton://Transfer/\(tonRecipient)?\(jetton)&\(query)",
+            "ton://TRANSFER/\(tonRecipient)?\(jetton)&\(query)",
+            "ton://user@transfer/\(tonRecipient)?\(jetton)&\(query)",
+            "ton://transfer:80/\(tonRecipient)?\(jetton)&\(query)",
+            // The legacy and other shapes.
+            "ton:\(tonRecipient)?\(jetton)&\(query)",
+            "ton:transfer/\(tonRecipient)?\(jetton)&\(query)",
+            "ton://\(tonRecipient)?\(jetton)&\(query)",
+            "ton:/transfer/\(tonRecipient)?\(jetton)&\(query)",
+            // Wrong scheme.
+            "tonkeeper://transfer/\(tonRecipient)?\(jetton)&\(query)",
+        ]
+        for uri in forms {
+            let parser = QRParser(uri)
+            XCTAssertNil(parser.destinationType, uri)
+            XCTAssertEqual(parser.destination, uri, uri)
+            XCTAssertTrue(parser.expectedSecretKeyTypes.isEmpty, uri)
+            XCTAssertEqual(parser.onChainEncryptionText, "", uri)
+            XCTAssertEqual(parser.onChainEncryptionSecret, "", uri)
+            XCTAssertFalse(parser.destinations[0].secretKey, uri)
+        }
+    }
+
+    func testTonTokenRailsHaveOneTypePerMaster() {
+        XCTAssertEqual(tonTokenRails.count, 1)
+        XCTAssertEqual(tonTokenRails.map(\.type), [.usdtTon])
+        XCTAssertEqual(tonTokenRails.map(\.master), [tonMaster])
+    }
+
+    func testTonTokenTypeSelectsByExactMaster() {
+        XCTAssertEqual(tonTokenType(master: tonMaster), .usdtTon)
+        // Masters are base64url, so case matters.
+        XCTAssertNil(tonTokenType(master: tonMaster.lowercased()))
+        XCTAssertNil(tonTokenType(master: tonMaster.uppercased()))
+        XCTAssertNil(tonTokenType(master: ""))
+        XCTAssertNil(tonTokenType(master: tonRecipient))
+    }
+
+    func testIsTonTypeCoversOnlyTheTonRails() {
+        XCTAssertTrue(isTonType(.usdtTon))
+        for type in [DestinationType.bitcoinAddress, .usdtTron, .usdtSolana, .usdcSolana, .usdtPolygon, .usdcEthereum] {
+            XCTAssertFalse(isTonType(type), type.rawValue)
+        }
+    }
+
     func testEVMTokenRailsCoverFiveNetworksWithOneTypeEach() {
         XCTAssertEqual(Set(evmTokenRails.map(\.chainID)), [1, 137, 8453, 42161, 56])
         XCTAssertEqual(evmTokenRails.count, 10)
@@ -607,7 +727,7 @@ final class QRParserTests: XCTestCase {
         XCTAssertTrue(addressesMatch("bc1QABC", "bc1QABC", caseSensitive: true))
     }
 
-    func testIsSecretKeyAddressTypeCoversBitcoinEVMSolanaTronRailsAndPostOnlyTON() {
+    func testIsSecretKeyAddressTypeCoversBitcoinEVMSolanaTronAndTonRails() {
         XCTAssertTrue(isSecretKeyAddressType(.bitcoinAddress))
         for rail in evmTokenRails {
             XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
@@ -618,7 +738,9 @@ final class QRParserTests: XCTestCase {
         for rail in tronTokenRails {
             XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
         }
-        // TON still encrypts on addPayment. It has no verify URI.
+        for rail in tonTokenRails {
+            XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
+        }
         XCTAssertTrue(isSecretKeyAddressType(.usdtTon))
         XCTAssertFalse(isSecretKeyAddressType(.bolt11))
         XCTAssertFalse(isSecretKeyAddressType(.arkAddress))

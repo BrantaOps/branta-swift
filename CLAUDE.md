@@ -4,7 +4,7 @@ Swift package `Branta`. Consumers (wallets, platforms, parent platforms) call `B
 
 ## Behavior contract
 
-What `verify` returns and how ERC-681, Solana Pay, and `tron:` URIs are parsed: [Status rules](https://developer.branta.pro/setup/send/status-rules). Which rails encrypt with what key: [Encryption](https://developer.branta.pro/setup/receive/encryption). Send handling is on [Send](https://developer.branta.pro/setup/send), and the type list on [Destination types](https://developer.branta.pro/destination-types). Do not restate them here. Change the docs first, then the SDK.
+What `verify` returns and how ERC-681, Solana Pay, `tron:`, and `ton://transfer` URIs are parsed: [Status rules](https://developer.branta.pro/setup/send/status-rules). Which rails encrypt with what key: [Encryption](https://developer.branta.pro/setup/receive/encryption). Send handling is on [Send](https://developer.branta.pro/setup/send), and the type list on [Destination types](https://developer.branta.pro/destination-types). Do not restate them here. Change the docs first, then the SDK.
 
 Invariants that break silently. Check them before you change `verify` or `addPayment`:
 
@@ -20,7 +20,7 @@ Invariants that break silently. Check them before you change `verify` or `addPay
 
 - A logo-domain mismatch throws `BrantaPaymentError` (not `Exception`).
 - Acronym casing follows Swift: `verifyURL`, `isAPIKeyValid`.
-- `DestinationType` is only what `addPayment` accepts. It also includes `usdt_ton`. It can be posted but no URI verifies it, and it is not on the public Destination types page. There is no `usdc_ton`.
+- `DestinationType` is only what `addPayment` accepts. There is no `usdc_ton`. It waits on a named TON USDC jetton master.
 - `hmacSecret` signs `POST /v2/payments` for platforms with Require HMAC on. It is not deprecated. For parent platforms, a shared `apiKey` plus `setBrand` replaces the deprecated per-client HMAC flow.
 - `setBrand` is the method and the wire field is `brand` (`name`, `logo_url`, `logo_light_url`). `setChildPlatform` and `Payment.childPlatform` stay only as `@available(*, deprecated)` aliases. The alias delegates to `setBrand`. Never send `child_platform`. Parsing accepts `brand` or `child_platform` (`brand` wins). Internal code uses `effectiveBrand` and never calls the deprecated names.
 
@@ -40,4 +40,4 @@ Release: bump `SDKInfo.version` in `Sources/Branta/SDKInfo.swift`, add a `CHANGE
 
 Public API is whatever the `Branta` module exposes: `BrantaService`, `PaymentBuilder`, `BrantaApiOptions`, `BrantaEnvironment`, `DestinationType`, `VerifyStatus`, `VerifyResult`, `AddPaymentResult`, payment models, and `BrantaPaymentError`.
 
-Do **not** make public: `BrantaClient`, `QRParser`, AES helpers, the rail tables (`evmTokenRails`, `evmTokenType`, `solanaTokenRails`, `solanaTokenType`, `tronTokenRails`, `tronTokenType`), `isSolanaType`, `isTronType`, or `isSecretKeyAddressType`. Prefer package-internal (`internal`) for those. `PublicAPITests` uses `import Branta` (not `@testable`) to lock the consumer surface.
+Do **not** make public: `BrantaClient`, `QRParser`, AES helpers, the rail tables (`evmTokenRails`, `evmTokenType`, `solanaTokenRails`, `solanaTokenType`, `tronTokenRails`, `tronTokenType`, `tonTokenRails`, `tonTokenType`), `isSolanaType`, `isTronType`, `isTonType`, or `isSecretKeyAddressType`. Prefer package-internal (`internal`) for those. `PublicAPITests` uses `import Branta` (not `@testable`) to lock the consumer surface.
