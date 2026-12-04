@@ -2,7 +2,7 @@ import Foundation
 
 struct QRDestination {
     var value: String
-    /// Rail this value belongs to. Set for bitcoin, ERC-681, Solana Pay, and `tron:` transfers.
+    /// Rail this value belongs to. Set for bitcoin, ERC-681, Solana Pay, `tron:`, and `ton://transfer` transfers.
     var type: DestinationType?
     /// Visible address that participates in the secret-key swap check.
     var secretKey: Bool = false
@@ -16,6 +16,7 @@ struct QRParser {
     /// ERC-681 sets one type from the chain id and token contract.
     /// Solana Pay sets one type from the `spl-token` mint.
     /// `tron:` sets one type from the `token` contract.
+    /// `ton://transfer` sets one type from the `jetton` master.
     /// Bitcoin sets `bitcoinAddress`.
     var expectedSecretKeyTypes: [DestinationType] = []
     /// A payable instruction this SDK cannot bind to a decrypted destination.
@@ -32,12 +33,13 @@ struct QRParser {
         }
 
         let schemeLower = scheme.lowercased()
-        if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" {
+        if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" || schemeLower == "ton" {
             let transfer: (type: DestinationType, address: String)?
             switch schemeLower {
             case "ethereum": transfer = parseERC681(text)
             case "solana": transfer = parseSolanaPay(text)
-            default: transfer = parseTron(text)
+            case "tron": transfer = parseTron(text)
+            default: transfer = parseTon(text)
             }
             guard let transfer = transfer else {
                 destinations.append(QRDestination(value: text, type: nil))
@@ -248,7 +250,7 @@ private func parseERC681(_ text: String) -> (type: DestinationType, address: Str
     return (type, address)
 }
 
-/// Text of a `solana:` or `tron:` URI between the scheme and the first `?` or `#`, taken raw.
+/// Text of a `solana:`, `tron:`, or `ton:` URI between the scheme and the first `?` or `#`, taken raw.
 private func rawTransferPath(_ text: String) -> [UInt8] {
     var bytes = Array(text.utf8)
     if let colon = bytes.firstIndex(of: UInt8(ascii: ":")) {
@@ -305,4 +307,26 @@ private func parseTron(_ text: String) -> (type: DestinationType, address: Strin
     guard let contract = parseQuery(extractQuery(text))["token"],
           let type = tronTokenType(contract: contract) else { return nil }
     return (type, String(decoding: path, as: UTF8.self))
+}
+
+/// 48 base64url characters, taken raw and case-sensitive.
+private func isTonAddress(_ bytes: [UInt8]) -> Bool {
+    bytes.count == 48 && bytes.allSatisfy { byte in
+        isASCIIAlphanumeric(byte) || byte == UInt8(ascii: "_") || byte == UInt8(ascii: "-")
+    }
+}
+
+/// `ton://transfer/<recipient>?jetton=<master>`. `jetton` selects one destination type, and a missing or unlisted master
+/// is not bound. A missing `jetton` is a native Toncoin transfer, which is not bound.
+/// `//transfer/` is checked on the raw text (the host is exactly lowercase `transfer`), and the recipient is the whole
+/// rest of the path: no slash, no percent-encoding, case-sensitive, matched as the exact string.
+private func parseTon(_ text: String) -> (type: DestinationType, address: String)? {
+    let path = rawTransferPath(text)
+    let prefix = Array("//transfer/".utf8)
+    guard path.count > prefix.count, path.prefix(prefix.count).elementsEqual(prefix) else { return nil }
+    let address = Array(path[prefix.count...])
+    guard isTonAddress(address) else { return nil }
+    guard let master = parseQuery(extractQuery(text))["jetton"],
+          let type = tonTokenType(master: master) else { return nil }
+    return (type, String(decoding: address, as: UTF8.self))
 }

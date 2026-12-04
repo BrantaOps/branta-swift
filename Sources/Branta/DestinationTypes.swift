@@ -92,11 +92,31 @@ func isTronType(_ type: DestinationType) -> Bool {
     tronTokenRails.contains { $0.type == type }
 }
 
+/// A `ton://transfer/<recipient>?jetton=<master>` rail.
+struct TonTokenRail {
+    /// Base64url, so lookup is case-sensitive.
+    let master: String
+    let type: DestinationType
+}
+
+/// The `jetton` master selects one destination type. There is no `usdc_ton`.
+let tonTokenRails: [TonTokenRail] = [
+    TonTokenRail(master: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", type: .usdtTon),
+]
+
+func tonTokenType(master: String) -> DestinationType? {
+    tonTokenRails.first { $0.master == master }?.type
+}
+
+/// TON addresses are case-sensitive base64url.
+func isTonType(_ type: DestinationType) -> Bool {
+    tonTokenRails.contains { $0.type == type }
+}
+
 /// Address rails `addPayment` encrypts with one UUID secret.
-/// TON is included so POST still works. It has no verify URI.
 private let uuidSecretDestinationTypes: Set<DestinationType> = Set(
-    [.bitcoinAddress, .usdtTon] + evmTokenRails.map(\.type) + solanaTokenRails.map(\.type)
-        + tronTokenRails.map(\.type)
+    [.bitcoinAddress] + evmTokenRails.map(\.type) + solanaTokenRails.map(\.type)
+        + tronTokenRails.map(\.type) + tonTokenRails.map(\.type)
 )
 
 /// Address rails encrypted with a random `branta_secret` (not a derived key).
@@ -134,7 +154,7 @@ func derivedKeyType(of value: String) -> DestinationType? {
 }
 
 func addressesMatch(_ a: String, _ b: String, caseSensitive: Bool = false) -> Bool {
-    // Solana and Tron addresses are base58, so compare them exactly. Skip the bech32 and 0x folds:
+    // Solana, Tron, and TON addresses are case-sensitive, so compare them exactly. Skip the bech32 and 0x folds:
     // a base58 address can begin with "bc1".
     if caseSensitive { return a == b }
     func isBech32(_ value: String) -> Bool {

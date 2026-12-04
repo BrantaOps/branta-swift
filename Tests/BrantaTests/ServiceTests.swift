@@ -1202,6 +1202,166 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(client.gets.isEmpty)
     }
 
+    // MARK: TON
+
+    private let tonMaster = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+    private let swappedTonAddr = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
+
+    /// `ton://transfer` URI with the Branta params. A nil master leaves out `jetton` (native Toncoin).
+    private func tonURI(
+        _ recipient: String,
+        master: String?,
+        encrypted: String = "enc-ton",
+        secret: String = "the-secret",
+        extra: String = ""
+    ) -> String {
+        let jetton = master.map { "jetton=\($0)&" } ?? ""
+        return "ton://transfer/\(recipient)?\(jetton)\(extra)branta_id=\(encrypted)&branta_secret=\(secret)"
+    }
+
+    private func stubTonPayment() {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdtTon)])] }
+        aes.decryptImpl = { _, _ in self.usdtTonAddr }
+    }
+
+    func testTonUSDTMatchesAndReturnsTheScannedType() async throws {
+        client.getImpl = { lookup, _ in
+            XCTAssertEqual(lookup, "enc-ton")
+            return [Payment(destinations: [self.encrypted("cipher", id: "zk", type: .usdtTon)])]
+        }
+        aes.decryptImpl = { value, secret in
+            XCTAssertEqual(value, "cipher")
+            XCTAssertEqual(secret, "the-secret")
+            return self.usdtTonAddr
+        }
+        let result = try await service.verify(tonURI(usdtTonAddr, master: tonMaster))
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(client.gets, ["enc-ton"])
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.usdtTon])
+        XCTAssertEqual(result.matchedDestinations.map(\.value), [usdtTonAddr])
+        XCTAssertEqual(result.payments[0].destinations[0].value, usdtTonAddr)
+        XCTAssertFalse(result.payments[0].destinations[0].isEncrypted)
+    }
+
+    func testTonAmountTextAndExpAreNotPartOfTheMatch() async throws {
+        stubTonPayment()
+        for extra in ["", "amount=1&", "amount=999999&", "text=hello&", "exp=1900000000&"] {
+            let result = try await service.verify(tonURI(usdtTonAddr, master: tonMaster, extra: extra))
+            XCTAssertEqual(result.status, .match, extra)
+        }
+    }
+
+    func testTonSwappedRecipientIsTampered() async throws {
+        stubTonPayment()
+        let result = try await service.verify(tonURI(swappedTonAddr, master: tonMaster))
+        XCTAssertEqual(result.status, .tampered)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+    }
+
+    func testTonRecipientDifferingOnlyByCaseIsTampered() async throws {
+        stubTonPayment()
+        let changed = usdtTonAddr.replacingOccurrences(of: "Q", with: "q")
+        XCTAssertNotEqual(changed, usdtTonAddr)
+        XCTAssertEqual(QRParser(tonURI(changed, master: tonMaster)).destination, changed)
+        let result = try await service.verify(tonURI(changed, master: tonMaster))
+        XCTAssertEqual(result.status, .tampered)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+    }
+
+    func testTonOtherFormOfTheSameWalletIsTampered() async throws {
+        stubTonPayment()
+        // Same trailing characters, non-bounceable prefix. The scan binds the exact string.
+        let result = try await service.verify(tonURI("UQ" + usdtTonAddr.dropFirst(2), master: tonMaster))
+        XCTAssertEqual(result.status, .tampered)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+    }
+
+    func testTonSchemeAndKeysAreCaseInsensitive() async throws {
+        stubTonPayment()
+        let result = try await service.verify(
+            "TON://transfer/\(usdtTonAddr)?JETTON=\(tonMaster)&Branta_Id=enc-ton&BRANTA_SECRET=the-secret"
+        )
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(client.gets, ["enc-ton"])
+    }
+
+    func testTonMatchLeavesSiblingRailsEncrypted() async throws {
+        client.getImpl = { _, _ in
+            [Payment(destinations: [
+                self.encrypted("cipher-btc", id: "zk-btc", type: .bitcoinAddress),
+                self.encrypted("cipher-ton", id: "zk-ton", type: .usdtTon),
+                self.encrypted("cipher-tron", id: "zk-tron", type: .usdtTron),
+            ])]
+        }
+        aes.decryptImpl = { value, _ in value == "cipher-ton" ? self.usdtTonAddr : self.addr }
+        let result = try await service.verify(tonURI(usdtTonAddr, master: tonMaster))
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.usdtTon])
+        XCTAssertTrue(result.payments[0].destinations[0].isEncrypted)
+        XCTAssertFalse(result.payments[0].destinations[1].isEncrypted)
+        XCTAssertTrue(result.payments[0].destinations[2].isEncrypted)
+        XCTAssertEqual(aes.decryptCalls.count, 1)
+    }
+
+    func testTonFormsThatDoNotBindAreUnknownWithoutAGet() async throws {
+        stubTonPayment()
+        let tail = "branta_id=enc-ton&branta_secret=the-secret"
+        let jetton = "jetton=\(tonMaster)"
+        let forms = [
+            // Native Toncoin.
+            tonURI(usdtTonAddr, master: nil),
+            tonURI(usdtTonAddr, master: nil, extra: "amount=1&"),
+            // Master not listed, or listed with the wrong case.
+            tonURI(usdtTonAddr, master: usdtTonAddr),
+            tonURI(usdtTonAddr, master: tonMaster.lowercased()),
+            tonURI(usdtTonAddr, master: ""),
+            // Recipient is not a 48-character TON address.
+            tonURI("not-a-ton-address", master: tonMaster),
+            tonURI(usdtTronAddr, master: tonMaster),
+            tonURI("", master: tonMaster),
+            tonURI(String(usdtTonAddr.dropFirst()), master: tonMaster),
+            tonURI(usdtTonAddr + "A", master: tonMaster),
+            tonURI("0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8", master: tonMaster),
+            tonURI("%45" + usdtTonAddr.dropFirst(), master: tonMaster),
+            // Slashes.
+            tonURI("/\(usdtTonAddr)", master: tonMaster),
+            tonURI("\(usdtTonAddr)/", master: tonMaster),
+            tonURI("\(usdtTonAddr)/extra", master: tonMaster),
+            // Host and shape.
+            "ton://send/\(usdtTonAddr)?\(jetton)&\(tail)",
+            "ton:\(usdtTonAddr)?\(jetton)&\(tail)",
+            "ton:transfer/\(usdtTonAddr)?\(jetton)&\(tail)",
+            "ton://\(usdtTonAddr)?\(jetton)&\(tail)",
+        ]
+        for form in forms {
+            let result = try await service.verify(form)
+            XCTAssertEqual(result.status, .unknown, form)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+        XCTAssertTrue(aes.decryptCalls.isEmpty)
+    }
+
+    func testTonWithoutBrantaParamsIsUnknownWithoutAGet() async throws {
+        stubTonPayment()
+        for uri in [
+            "ton://transfer/\(usdtTonAddr)?jetton=\(tonMaster)&amount=1",
+            "ton://transfer/\(usdtTonAddr)?jetton=\(tonMaster)",
+            "ton://transfer/\(usdtTonAddr)",
+        ] {
+            let result = try await service.verify(uri)
+            XCTAssertEqual(result.status, .unknown, uri)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
+    func testBareTonAddressIsUnknownWithoutAGet() async throws {
+        for address in [usdtTonAddr, swappedTonAddr, tonMaster] {
+            let result = try await service.verify(address)
+            XCTAssertEqual(result.status, .unknown, address)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
     // MARK: addPayment
 
     func testAddPaymentEncryptsSecretKeyRailsWithGeneratedSecret() async throws {
