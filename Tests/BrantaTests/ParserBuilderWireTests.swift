@@ -653,6 +653,41 @@ final class QRParserTests: XCTestCase {
         }
     }
 
+    func testTonDoesNotBindUserinfoPortHostCaseOrDotSegments() {
+        let other = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"
+        let tail = "jetton=\(tonMaster)&branta_id=abc&branta_secret=1234"
+
+        // Positive control: the plain form still binds usdt_ton with the recipient as the bound value.
+        let plain = QRParser("ton://transfer/\(tonRecipient)?\(tail)")
+        XCTAssertEqual(plain.destinationType, .usdtTon)
+        XCTAssertEqual(plain.destination, tonRecipient)
+        XCTAssertEqual(plain.expectedSecretKeyTypes, [.usdtTon])
+        XCTAssertEqual(plain.onChainEncryptionText, "abc")
+        XCTAssertEqual(plain.onChainEncryptionSecret, "1234")
+
+        let forms = [
+            "ton://x@transfer/\(tonRecipient)",
+            "ton://\(other)@transfer/\(tonRecipient)",
+            "ton://transfer@transfer/\(tonRecipient)",
+            "ton://transfer:80/\(tonRecipient)",
+            "ton://transfer:/\(tonRecipient)",
+            "ton://TRANSFER/\(tonRecipient)",
+            "ton://transfer/\(other)/../\(tonRecipient)",
+            "ton://transfer/./\(tonRecipient)",
+            // %45 is "E": decoded, this would be a 48-character recipient, but the raw text is not.
+            "ton://transfer/%45\(tonRecipient.dropFirst())",
+        ].map { "\($0)?\(tail)" }
+        for uri in forms {
+            let parser = QRParser(uri)
+            XCTAssertNil(parser.destinationType, uri)
+            XCTAssertEqual(parser.destination, uri, uri)
+            XCTAssertTrue(parser.expectedSecretKeyTypes.isEmpty, uri)
+            XCTAssertEqual(parser.onChainEncryptionText, "", uri)
+            XCTAssertEqual(parser.onChainEncryptionSecret, "", uri)
+            XCTAssertFalse(parser.destinations[0].secretKey, uri)
+        }
+    }
+
     func testTonTokenRailsHaveOneTypePerMaster() {
         XCTAssertEqual(tonTokenRails.count, 1)
         XCTAssertEqual(tonTokenRails.map(\.type), [.usdtTon])
