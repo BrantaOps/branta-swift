@@ -2,7 +2,7 @@ import Foundation
 
 struct QRDestination {
     var value: String
-    /// Rail this value belongs to. Set for bitcoin, ERC-681, Solana Pay, `tron:`, and `ton://transfer` transfers.
+    /// Rail this value belongs to. Set for bitcoin, native ETH, ERC-681, Solana Pay, `tron:`, and `ton://transfer` transfers.
     var type: DestinationType?
     /// Visible address that participates in the secret-key swap check.
     var secretKey: Bool = false
@@ -13,6 +13,7 @@ struct QRParser {
     var onChainEncryptionText = ""
     var onChainEncryptionSecret = ""
     /// Destination types this scan may decrypt.
+    /// Native ETH, `ethereum:<address>@1`, sets `ethEthereum`.
     /// ERC-681 sets one type from the chain id and token contract.
     /// Solana Pay sets one type from the `spl-token` mint.
     /// `tron:` sets one type from the `token` contract.
@@ -36,7 +37,7 @@ struct QRParser {
         if schemeLower == "ethereum" || schemeLower == "solana" || schemeLower == "tron" || schemeLower == "ton" {
             let transfer: (type: DestinationType, address: String)?
             switch schemeLower {
-            case "ethereum": transfer = parseERC681(text)
+            case "ethereum": transfer = parseEthereum(text)
             case "solana": transfer = parseSolanaPay(text)
             case "tron": transfer = parseTron(text)
             default: transfer = parseTon(text)
@@ -224,6 +225,49 @@ private func isEVMAddress(_ value: String) -> Bool {
     guard bytes.count == 42, bytes[0] == UInt8(ascii: "0"),
           bytes[1] == UInt8(ascii: "x") || bytes[1] == UInt8(ascii: "X") else { return false }
     return bytes[2...].allSatisfy(isASCIIHex)
+}
+
+/// The raw text split once, the same way in every Branta SDK: after the first `:`, cut at the first `#`, then split
+/// at the first `?`. Nothing is decoded or normalised, so the shape checks do not depend on a URL library.
+private func splitRaw(_ text: String) -> (path: [UInt8], query: [UInt8]) {
+    var bytes = Array(text.utf8)
+    if let colon = bytes.firstIndex(of: UInt8(ascii: ":")) {
+        bytes = Array(bytes[(colon + 1)...])
+    }
+    if let hash = bytes.firstIndex(of: UInt8(ascii: "#")) {
+        bytes = Array(bytes[..<hash])
+    }
+    guard let question = bytes.firstIndex(of: UInt8(ascii: "?")) else { return (bytes, []) }
+    return (Array(bytes[..<question]), Array(bytes[(question + 1)...]))
+}
+
+/// True when a raw query has `key`, in any letter case, with any value, even empty or malformed.
+private func hasQueryKey(_ query: [UInt8], _ key: String) -> Bool {
+    query.split(separator: UInt8(ascii: "&"), omittingEmptySubsequences: false).contains { part in
+        let rawKey = part.prefix { $0 != UInt8(ascii: "=") }
+        // A key that does not percent-decode is compared as written.
+        return pathUnescape(String(decoding: rawKey, as: UTF8.self)).lowercased() == key
+    }
+}
+
+/// Native ETH path: a lowercase `0x`, 40 hex digits in any case, and exactly `@1`. `0X` is not bound.
+private func isNativeEthPath(_ path: [UInt8]) -> Bool {
+    guard path.count == 44, path[0] == UInt8(ascii: "0"), path[1] == UInt8(ascii: "x"),
+          path[2..<42].allSatisfy(isASCIIHex),
+          path[42] == UInt8(ascii: "@"), path[43] == UInt8(ascii: "1") else { return false }
+    return true
+}
+
+/// `ethereum:` is either a native transfer or an ERC-681 token transfer. They are told apart by the raw path:
+/// a path of exactly `<0x address>@1` is native and is decided there, native or not bound, and never reaches the token parser.
+/// The recipient is the path as written. The chain id is part of the type, and there is no contract or function.
+/// A function (`/transfer`), a leading slash, `;` parameters, an ENS name, a percent-encoded character, and any other
+/// chain are not native. An `address` query key is not bound either: a wallet might read it as the recipient.
+private func parseEthereum(_ text: String) -> (type: DestinationType, address: String)? {
+    let (path, query) = splitRaw(text)
+    guard isNativeEthPath(path) else { return parseERC681(text) }
+    if hasQueryKey(query, "address") { return nil }
+    return (.ethEthereum, String(decoding: path[..<42], as: UTF8.self))
 }
 
 /// ERC-681 token transfer. Chain id and contract select one destination type.

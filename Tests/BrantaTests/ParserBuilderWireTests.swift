@@ -555,6 +555,78 @@ final class QRParserTests: XCTestCase {
         }
     }
 
+    // MARK: Native ETH
+
+    private struct NativeEthVector: Decodable {
+        let name: String
+        let uri: String
+        let bound: Bool
+        let address: String?
+        let id: String?
+        let secret: String?
+    }
+
+    private struct NativeEthFixture: Decodable {
+        let vectors: [NativeEthVector]
+    }
+
+    /// Shared by every Branta SDK. Each SDK keeps a copy and must agree on every vector.
+    private func nativeEthVectors() throws -> [NativeEthVector] {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/native-eth-uris.json")
+        return try JSONDecoder().decode(NativeEthFixture.self, from: Data(contentsOf: url)).vectors
+    }
+
+    func testNativeEthFixtureVectors() throws {
+        let vectors = try nativeEthVectors()
+        XCTAssertEqual(vectors.count, 38)
+        XCTAssertEqual(vectors.filter(\.bound).count, 10)
+        for vector in vectors {
+            let parser = QRParser(vector.uri)
+            if vector.bound {
+                XCTAssertEqual(parser.destinations.count, 1, "bound: \(vector.name)")
+                XCTAssertEqual(parser.destinations.first?.value, vector.address, "bound: \(vector.name)")
+                XCTAssertEqual(parser.destinations.first?.type, .ethEthereum, "bound: \(vector.name)")
+                XCTAssertEqual(parser.destinations.first?.secretKey, true, "bound: \(vector.name)")
+                XCTAssertEqual(parser.expectedSecretKeyTypes, [.ethEthereum], "bound: \(vector.name)")
+                XCTAssertEqual(parser.onChainEncryptionText, vector.id ?? "", "bound: \(vector.name)")
+                XCTAssertEqual(parser.onChainEncryptionSecret, vector.secret ?? "", "bound: \(vector.name)")
+            } else {
+                XCTAssertTrue(parser.expectedSecretKeyTypes.isEmpty, "not bound: \(vector.name)")
+                XCTAssertEqual(parser.onChainEncryptionText, "", "not bound: \(vector.name)")
+                XCTAssertEqual(parser.onChainEncryptionSecret, "", "not bound: \(vector.name)")
+                XCTAssertTrue(parser.destinations.allSatisfy { !$0.secretKey }, "not bound: \(vector.name)")
+            }
+        }
+    }
+
+    func testNativeEthDoesNotChangeTokenTransfers() throws {
+        let recipient = "0x278297528c32eCa01295B0d2135984d3442ec963"
+        for rail in evmTokenRails {
+            let parser = QRParser(
+                "ethereum:\(rail.contract)@\(rail.chainID)/transfer?address=\(recipient)&uint256=1&branta_id=abc&branta_secret=sec"
+            )
+            XCTAssertEqual(parser.destinations.count, 1, rail.type.rawValue)
+            XCTAssertEqual(parser.destination, recipient, rail.type.rawValue)
+            XCTAssertEqual(parser.destinationType, rail.type, rail.type.rawValue)
+            XCTAssertEqual(parser.expectedSecretKeyTypes, [rail.type], rail.type.rawValue)
+            XCTAssertEqual(parser.onChainEncryptionText, "abc", rail.type.rawValue)
+            XCTAssertEqual(parser.onChainEncryptionSecret, "sec", rail.type.rawValue)
+        }
+    }
+
+    func testATokenUriNeverBindsTheNativeRail() {
+        let recipient = "0x278297528c32eCa01295B0d2135984d3442ec963"
+        for rail in evmTokenRails {
+            let parser = QRParser(
+                "ethereum:\(rail.contract)@\(rail.chainID)/transfer?address=\(recipient)&branta_id=abc&branta_secret=sec"
+            )
+            XCTAssertFalse(parser.expectedSecretKeyTypes.contains(.ethEthereum), rail.type.rawValue)
+        }
+    }
+
     private let tonMaster = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
     private let tonRecipient = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
 
@@ -777,6 +849,7 @@ final class QRParserTests: XCTestCase {
             XCTAssertTrue(isSecretKeyAddressType(rail.type), rail.type.rawValue)
         }
         XCTAssertTrue(isSecretKeyAddressType(.usdtTon))
+        XCTAssertTrue(isSecretKeyAddressType(.ethEthereum))
         XCTAssertFalse(isSecretKeyAddressType(.bolt11))
         XCTAssertFalse(isSecretKeyAddressType(.arkAddress))
         XCTAssertFalse(isSecretKeyAddressType(.silentPayment))
@@ -789,6 +862,18 @@ final class QRParserTests: XCTestCase {
         XCTAssertEqual(DestinationType(rawValue: "usdt_arbitrum"), .usdtArbitrum)
         XCTAssertEqual(DestinationType(rawValue: "usdc_arbitrum"), .usdcArbitrum)
         XCTAssertNil(DestinationType(rawValue: "usdc_ton"))
+    }
+
+    func testEthEthereumIsNativeAndNotATokenRail() {
+        XCTAssertEqual(DestinationType.ethEthereum.rawValue, "eth_ethereum")
+        XCTAssertEqual(DestinationType(rawValue: "eth_ethereum"), .ethEthereum)
+        XCTAssertTrue(isSecretKeyAddressType(.ethEthereum))
+        XCTAssertFalse(evmTokenRails.contains { $0.type == .ethEthereum })
+        XCTAssertFalse(isSolanaType(.ethEthereum))
+        XCTAssertFalse(isTronType(.ethEthereum))
+        XCTAssertFalse(isTonType(.ethEthereum))
+        // Native ETH recipients fold letter case like token recipients.
+        XCTAssertTrue(addressesMatch("0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "0x71c7656ec7ab88b098defb751b7401b5f6d8976f"))
     }
 
     func testBitcoinUriExpectsTheBitcoinSecretKeyType() {

@@ -20,6 +20,7 @@ public enum DestinationType: String, Sendable, Equatable, Codable {
     case usdcBase = "usdc_base"
     case usdtArbitrum = "usdt_arbitrum"
     case usdcArbitrum = "usdc_arbitrum"
+    case ethEthereum = "eth_ethereum"
 }
 
 /// An ERC-681 `ethereum:<contract>@<chainId>/transfer` rail.
@@ -114,8 +115,9 @@ func isTonType(_ type: DestinationType) -> Bool {
 }
 
 /// Address rails `addPayment` encrypts with one UUID secret.
+/// Native ETH on mainnet has no token contract, so the chain id alone selects `ethEthereum`.
 private let uuidSecretDestinationTypes: Set<DestinationType> = Set(
-    [.bitcoinAddress] + evmTokenRails.map(\.type) + solanaTokenRails.map(\.type)
+    [.bitcoinAddress, .ethEthereum] + evmTokenRails.map(\.type) + solanaTokenRails.map(\.type)
         + tronTokenRails.map(\.type) + tonTokenRails.map(\.type)
 )
 
