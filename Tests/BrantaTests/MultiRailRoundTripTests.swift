@@ -32,6 +32,9 @@ final class MultiRailRoundTripTests: XCTestCase {
     private static let tonRecipient = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"
     private static let tonSwapped = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K"
 
+    private static let ethRecipient = "0x278297528c32eCa01295B0d2135984d3442ec963"
+    private static let ethSwapped = "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
+
     private static let swappedEvm = "0x" + String(repeating: "9", count: 40)
 
     private func service() -> BrantaService {
@@ -95,6 +98,16 @@ final class MultiRailRoundTripTests: XCTestCase {
             URLQueryItem(name: "branta_secret", value: secret),
         ]
         return "ton://transfer/\(recipient)?jetton=\(master)&amount=1&\(components.percentEncodedQuery ?? "")"
+    }
+
+    /// Native ETH `ethereum:<address>@1` URI, as a wallet would show it.
+    private func nativeEthURI(recipient: String, encrypted: String, secret: String) -> String {
+        var components = URLComponents()
+        components.queryItems = [
+            URLQueryItem(name: "branta_id", value: encrypted),
+            URLQueryItem(name: "branta_secret", value: secret),
+        ]
+        return "ethereum:\(recipient)@1?value=1000000000000000000&\(components.percentEncodedQuery ?? "")"
     }
 
     private func bitcoinURI(address: String, encrypted: String, secret: String) -> String {
@@ -264,6 +277,39 @@ final class MultiRailRoundTripTests: XCTestCase {
             let noBranta = try await svc.verify("ton://transfer/\(Self.tonRecipient)?jetton=\(rail.master)")
             XCTAssertEqual(noBranta.status, .unknown, type.rawValue)
         }
+    }
+
+    func testNativeEthRoundTripsThroughEthereumURI() async throws {
+        let svc = service()
+        let added = try await svc.addPayment(
+            PaymentBuilder().addDestination(Self.ethRecipient, type: .ethEthereum).setTTL(180).build()
+        )
+        let encrypted = added.payment.destinations[0].value
+        XCTAssertEqual(added.payment.destinations[0].type, .ethEthereum)
+        XCTAssertNotEqual(encrypted, Self.ethRecipient)
+
+        let match = try await svc.verify(
+            nativeEthURI(recipient: Self.ethRecipient, encrypted: encrypted, secret: added.secret)
+        )
+        XCTAssertEqual(match.status, .match)
+        XCTAssertEqual(match.matchedDestinations.map(\.type), [.ethEthereum])
+        XCTAssertEqual(match.matchedDestinations[0].value, Self.ethRecipient)
+
+        let folded = try await svc.verify(
+            nativeEthURI(recipient: Self.ethRecipient.lowercased(), encrypted: encrypted, secret: added.secret)
+        )
+        XCTAssertEqual(folded.status, .match)
+
+        let tampered = try await svc.verify(
+            nativeEthURI(recipient: Self.ethSwapped, encrypted: encrypted, secret: added.secret)
+        )
+        XCTAssertEqual(tampered.status, .tampered)
+
+        let bare = try await svc.verify(Self.ethRecipient)
+        XCTAssertEqual(bare.status, .unknown)
+
+        let noBranta = try await svc.verify("ethereum:\(Self.ethRecipient)@1?value=1000000000000000000")
+        XCTAssertEqual(noBranta.status, .unknown)
     }
 
     func testDerivedKeyRailsRoundTrip() async throws {

@@ -1362,6 +1362,127 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(client.gets.isEmpty)
     }
 
+    // MARK: Native ETH
+
+    private let ethAddr = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+    private let swappedEthAddr = "0x2546BcD3c84621e976D8185a91A922aE77ECEc30"
+
+    /// Native ETH URI with the Branta params. `chain` is the text after the recipient, `@1` by default.
+    private func ethURI(
+        _ recipient: String,
+        chain: String = "@1",
+        encrypted: String = "enc-eth",
+        secret: String = "the-secret",
+        extra: String = ""
+    ) -> String {
+        "ethereum:\(recipient)\(chain)?\(extra)branta_id=\(encrypted)&branta_secret=\(secret)"
+    }
+
+    private func stubEthPayment() {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher-eth", id: "zk-eth", type: .ethEthereum)])] }
+        aes.decryptImpl = { _, _ in self.ethAddr }
+    }
+
+    func testNativeEthMatchesAndReturnsTheNativeType() async throws {
+        client.getImpl = { lookup, _ in
+            XCTAssertEqual(lookup, "enc-eth")
+            return [Payment(destinations: [self.encrypted("cipher-eth", id: "zk-eth", type: .ethEthereum)])]
+        }
+        aes.decryptImpl = { value, secret in
+            XCTAssertEqual(value, "cipher-eth")
+            XCTAssertEqual(secret, "the-secret")
+            return self.ethAddr
+        }
+        let result = try await service.verify(ethURI(ethAddr, extra: "value=1000000000000000000&"))
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.ethEthereum])
+        XCTAssertEqual(result.matchedDestinations.map(\.value), [ethAddr])
+        XCTAssertFalse(result.payments[0].destinations[0].isEncrypted)
+        // The lookup carries the ciphertext id only. The address and the secret never reach the client.
+        XCTAssertEqual(client.gets, ["enc-eth"])
+        let sent = client.gets.joined().lowercased()
+        XCTAssertFalse(sent.contains(ethAddr.lowercased()))
+        XCTAssertFalse(sent.contains("the-secret"))
+    }
+
+    func testNativeEthValueAndGasAreNotPartOfTheMatch() async throws {
+        stubEthPayment()
+        for extra in ["", "value=999999&", "gas=21000&", "gasLimit=1&", "gasPrice=1&", "uint256=1&"] {
+            let result = try await service.verify(ethURI(ethAddr, extra: extra))
+            XCTAssertEqual(result.status, .match, extra)
+        }
+    }
+
+    func testNativeEthRecipientDifferingOnlyByCaseIsAMatch() async throws {
+        stubEthPayment()
+        let lower = try await service.verify(ethURI(ethAddr.lowercased()))
+        XCTAssertEqual(lower.status, .match)
+        let upper = try await service.verify(ethURI("0x" + ethAddr.dropFirst(2).uppercased()))
+        XCTAssertEqual(upper.status, .match)
+    }
+
+    func testNativeEthSwappedRecipientIsTampered() async throws {
+        stubEthPayment()
+        let result = try await service.verify(ethURI(swappedEthAddr))
+        XCTAssertEqual(result.status, .tampered)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+    }
+
+    func testNativeEthSchemeAndKeysAreCaseInsensitive() async throws {
+        stubEthPayment()
+        let result = try await service.verify(
+            "ETHEREUM:\(ethAddr)@1?VALUE=1&Branta_Id=enc-eth&BRANTA_SECRET=the-secret"
+        )
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(client.gets, ["enc-eth"])
+    }
+
+    func testNativeEthDecryptsOnlyTheNativeRail() async throws {
+        client.getImpl = { _, _ in
+            [Payment(destinations: [
+                self.encrypted("cipher-usdt", id: "zk-usdt", type: .usdtEthereum),
+                self.encrypted("cipher-eth", id: "zk-eth", type: .ethEthereum),
+            ])]
+        }
+        aes.decryptImpl = { value, _ in value == "cipher-eth" ? self.ethAddr : self.usdtEthereumAddr }
+        let result = try await service.verify(ethURI(ethAddr))
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.ethEthereum])
+        XCTAssertTrue(result.payments[0].destinations[0].isEncrypted)
+        XCTAssertFalse(result.payments[0].destinations[1].isEncrypted)
+        XCTAssertEqual(aes.decryptCalls.map(\.value), ["cipher-eth"])
+    }
+
+    func testNativeEthWhenOnlyAnotherRailIsPostedIsUnknown() async throws {
+        client.getImpl = { _, _ in [Payment(destinations: [self.encrypted("cipher-usdt", id: "zk-usdt", type: .usdtEthereum)])] }
+        aes.decryptImpl = { _, _ in self.usdtEthereumAddr }
+        let result = try await service.verify(ethURI(ethAddr))
+        XCTAssertEqual(result.status, .unknown)
+        XCTAssertTrue(result.matchedDestinations.isEmpty)
+        XCTAssertTrue(aes.decryptCalls.isEmpty)
+    }
+
+    func testNativeEthFormsThatDoNotBindAreUnknownWithoutAGet() async throws {
+        stubEthPayment()
+        let forms = [
+            ("no chain id", ethURI(ethAddr, chain: "")),
+            ("another chain", ethURI(ethAddr, chain: "@137")),
+            ("zero-padded chain id", ethURI(ethAddr, chain: "@01")),
+            ("a function", ethURI(ethAddr, chain: "@1/transfer")),
+            ("an address parameter", ethURI(ethAddr, extra: "address=\(swappedEthAddr)&")),
+            ("an ENS name", ethURI("vitalik.eth")),
+            ("a pay- prefix", ethURI("pay-\(ethAddr)")),
+            ("without Branta params", "ethereum:\(ethAddr)@1?value=1"),
+            ("a bare 0x address", ethAddr),
+        ]
+        for (name, form) in forms {
+            let result = try await service.verify(form)
+            XCTAssertEqual(result.status, .unknown, name)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+        XCTAssertTrue(aes.decryptCalls.isEmpty)
+    }
+
     // MARK: addPayment
 
     func testAddPaymentEncryptsSecretKeyRailsWithGeneratedSecret() async throws {
@@ -1395,6 +1516,29 @@ final class ServiceTests: XCTestCase {
             XCTAssertEqual(client.posts[0].destinations[0].type, type, type.rawValue)
             XCTAssertEqual(added.secret, "rail-secret", type.rawValue)
         }
+    }
+
+    func testAddPaymentEncryptsNativeEthWithTheSecretAndNeverPostsTheAddress() async throws {
+        let ethAddr = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+        aes.encryptMap[.init(value: ethAddr, secret: "eth-secret", deterministic: false)] = "encrypted-eth-address"
+        service = BrantaService(
+            options: BrantaApiOptions(environment: .localhost),
+            client: client,
+            aes: aes,
+            secretGenerator: FakeSecrets(["eth-secret"])
+        )
+        let payment = Payment(destinations: [Destination(value: ethAddr, type: .ethEthereum, id: "zk-1")])
+        let added = try await service.addPayment(payment)
+        XCTAssertEqual(added.secret, "eth-secret")
+        XCTAssertEqual(payment.destinations[0].value, ethAddr)
+        XCTAssertEqual(aes.encryptCalls, [.init(value: ethAddr, secret: "eth-secret", deterministic: false)])
+        XCTAssertEqual(client.posts[0].destinations[0].type, .ethEthereum)
+        XCTAssertEqual(client.posts[0].destinations[0].value, "encrypted-eth-address")
+        // The request body carries the ciphertext and never the address, in any letter case.
+        let body = String(decoding: try WireCoding.encode(client.posts[0]), as: UTF8.self).lowercased()
+        XCTAssertTrue(body.contains("eth_ethereum"))
+        XCTAssertTrue(body.contains("encrypted-eth-address"))
+        XCTAssertFalse(body.contains(ethAddr.lowercased()))
     }
 
     func testAddPaymentBareOxWithoutTypeUnsupported() async {
