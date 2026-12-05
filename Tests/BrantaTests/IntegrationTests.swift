@@ -117,4 +117,35 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(result.matchedDestinations.map(\.type), [.ethEthereum])
         XCTAssertEqual(result.matchedDestinations.map(\.value), ["0x278297528c32eCa01295B0d2135984d3442ec963"])
     }
+
+    // Shared-key brand examples from the docs (staging only). Both expire 2027-12-05 and need
+    // regenerating then. The brand is the main card and the publishing platform comes back as
+    // `parentPlatform`.
+    private let stagingBrandWithLogo =
+        "bitcoin:bc1qgw3dzmhnyvcswc9r0v0z0ajtp8ulm4nuyeahwr?branta_id=DKc5dg1kCGEdiIO27S4p2aVKOKL804Kv3p6BslsE52o7cZkJHQj0h3%2F96w11k%2BlReBoVQRdU5jAeLvlqBb7gIjxqfBS3Rw%3D%3D&branta_secret=83e36aa5-f69d-47a3-9a9a-e6297d670f6f"
+    private let stagingBrandNameOnly =
+        "bitcoin:bc1qgw3dzmhnyvcswc9r0v0z0ajtp8ulm4nuyeahwr?branta_id=koSht6T6MwZACBxEBXrBLNP7jyhQe47B6NdpJgRr%2BdjKkMAcK7LKNcDU65Bi%2FcK26FiDQoe1CI2CVvBPeZj3GnaWMIS3%2Fg%3D%3D&branta_secret=cef631fe-6d2a-491c-8c90-811325276a7f"
+
+    private func onlyStagingPayment(_ uri: String) async throws -> Payment {
+        let result = try await service(.staging).verify(uri)
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(result.payments.count, 1)
+        return try XCTUnwrap(result.payments.first)
+    }
+
+    func testStagingBrandWithALogoIsTheMainCardWithBrantaAsTheParent() async throws {
+        let payment = try await onlyStagingPayment(stagingBrandWithLogo)
+        XCTAssertEqual(payment.platform, "Acme Coffee")
+        XCTAssertTrue(try XCTUnwrap(payment.platformLogoURL).hasPrefix("https://staging.guardrail.branta.pro/"))
+        XCTAssertNil(payment.platformLogoLightURL)
+        XCTAssertEqual(payment.parentPlatform?.name, "Branta")
+    }
+
+    func testStagingBrandWithANameOnlyHasNoLogoAndDoesNotBorrowTheParentLogo() async throws {
+        let payment = try await onlyStagingPayment(stagingBrandNameOnly)
+        XCTAssertEqual(payment.platform, "Acme Tea")
+        XCTAssertNil(payment.platformLogoURL)
+        XCTAssertNil(payment.platformLogoLightURL)
+        XCTAssertEqual(payment.parentPlatform?.name, "Branta")
+    }
 }
