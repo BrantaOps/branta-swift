@@ -13,6 +13,7 @@ final class PublicAPITests: XCTestCase {
         XCTAssertEqual(DestinationType.usdtTron.rawValue, "usdt_tron")
         XCTAssertEqual(DestinationType.usdtTon.rawValue, "usdt_ton")
         XCTAssertEqual(DestinationType.ethEthereum.rawValue, "eth_ethereum")
+        XCTAssertEqual(DestinationType.sparkInvoice.rawValue, "spark_invoice")
         XCTAssertEqual(DestinationType.usdtBase.rawValue, "usdt_base")
         XCTAssertEqual(DestinationType.usdcBase.rawValue, "usdc_base")
         XCTAssertEqual(DestinationType.usdtArbitrum.rawValue, "usdt_arbitrum")
