@@ -152,11 +152,10 @@ func isSilentPayment(_ value: String) -> Bool {
 /// A Spark invoice is more than 100 characters. A Spark address is 68 to 70 and has no signature.
 private let sparkInvoiceMinLength = 101
 
-/// Characters after the `1` separator: the Bech32 set, in any letter case.
+/// A Bech32 data character, in either letter case. Only A–Z are folded.
 private func isBech32Character(_ byte: UInt8) -> Bool {
-    let lower = byte | 0x20
-    guard byte < 0x80 else { return false }
-    return "qpzry9x8gf2tvdw0s3jn54khce6mua7l".utf8.contains(lower) && (byte < 0x30 || byte > 0x39 || lower == byte)
+    let folded = byte >= 0x41 && byte <= 0x5A ? byte | 0x20 : byte
+    return "qpzry9x8gf2tvdw0s3jn54khce6mua7l".utf8.contains(folded)
 }
 
 /// A signed Spark invoice (sats or a Spark token): one of `spark1`, `sparkrt1`, `sparkt1`, `sparks1`, or `sparkl1`,

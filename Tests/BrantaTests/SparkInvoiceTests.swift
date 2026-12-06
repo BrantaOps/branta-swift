@@ -80,6 +80,19 @@ final class SparkInvoiceTests: XCTestCase {
         XCTAssertEqual(DestinationType.sparkInvoice.rawValue, "spark_invoice")
     }
 
+    /// `0x10` and `0x12`...`0x19` are not Bech32 digits. A fold of every byte with `| 0x20` turns them into `0` and `2`...`9`.
+    func testControlBytesThatAliasBech32DigitsAreNotAnInvoice() {
+        let aliases: [UInt8] = [0x10, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19]
+        for byte in aliases {
+            var payload = Array("spark1q".utf8)
+            payload.append(contentsOf: repeatElement(byte, count: 94))
+            payload.append(UInt8(ascii: "q"))
+            let value = String(decoding: payload, as: UTF8.self)
+            XCTAssertNil(derivedKeyType(of: value), "byte \(byte)")
+            XCTAssertNil(QRParser(value).destinationType, "byte \(byte)")
+        }
+    }
+
     /// The value's format picks the type. A `spark` parameter on a `bitcoin:` URI is not read.
     func testValueFormatPicksTheTypeAndASparkParamIsIgnored() throws {
         let invoice = try invoice()
