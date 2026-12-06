@@ -853,6 +853,7 @@ final class QRParserTests: XCTestCase {
         XCTAssertFalse(isSecretKeyAddressType(.bolt11))
         XCTAssertFalse(isSecretKeyAddressType(.arkAddress))
         XCTAssertFalse(isSecretKeyAddressType(.silentPayment))
+        XCTAssertFalse(isSecretKeyAddressType(.sparkInvoice))
     }
 
     func testDestinationTypeRawValuesIncludeBaseAndArbitrum() {

@@ -113,6 +113,7 @@ func detectPlainTextType(_ value: String) -> DestinationType? {
     if isBolt11(value) { return .bolt11 }
     if isArk(value) { return .arkAddress }
     if isSilentPayment(value) { return .silentPayment }
+    if isSparkInvoice(value) { return .sparkInvoice }
     let lower = value.lowercased()
     if value.hasPrefix("1") || value.hasPrefix("3")
         || lower.hasPrefix("bc1") || lower.hasPrefix("tb1") || lower.hasPrefix("bcrt1") {

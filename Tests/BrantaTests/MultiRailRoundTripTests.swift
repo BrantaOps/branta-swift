@@ -318,6 +318,15 @@ final class MultiRailRoundTripTests: XCTestCase {
             (.bolt11, { "lnbc\(Self.uniq())n1ptest" }),
             (.arkAddress, { "ark1qqroundtrip\(Self.uniq())" }),
             (.silentPayment, { "sp1qqroundtrip\(Self.uniq())" }),
+            // Long enough to be an invoice, with only Bech32 characters. `b`, `i`, `o`, and `1` are not in the set.
+            (.sparkInvoice, {
+                let suffix = Self.uniq()
+                    .replacingOccurrences(of: "b", with: "q")
+                    .replacingOccurrences(of: "i", with: "q")
+                    .replacingOccurrences(of: "o", with: "q")
+                    .replacingOccurrences(of: "1", with: "q")
+                return "spark1\(String(repeating: "q", count: 100))\(suffix)"
+            }),
         ]
         for (type, factory) in cases {
             let value = factory()

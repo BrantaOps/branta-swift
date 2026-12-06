@@ -84,6 +84,8 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(derivedKeyType(of: "ark1testaddress"), .arkAddress)
         XCTAssertEqual(derivedKeyType(of: "tark1testaddress"), .arkAddress)
         XCTAssertEqual(derivedKeyType(of: "sp1testaddress"), .silentPayment)
+        XCTAssertEqual(derivedKeyType(of: "spark1" + String(repeating: "q", count: 95)), .sparkInvoice)
+        XCTAssertNil(derivedKeyType(of: "spark1pgssyuuuhnrrdjswal5c3s3rafw9w3y5dd4cjy3duxlf7hjzkp0rqx6dj6mrhu"))
         XCTAssertNil(derivedKeyType(of: "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"))
         XCTAssertNil(derivedKeyType(of: "lno1qqexample"))
         XCTAssertNil(derivedKeyType(of: "LNURL1TESTVALUE"))
