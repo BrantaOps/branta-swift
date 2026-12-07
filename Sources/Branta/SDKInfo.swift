@@ -3,6 +3,6 @@
 /// Bump `version` to match the release tag (and the CHANGELOG heading) when releasing.
 enum SDKInfo {
     static let language = "swift"
-    static let version = "4.7.0"
+    static let version = "4.8.0"
     static var headerValue: String { "\(language)/\(version)" }
 }
