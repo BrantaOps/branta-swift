@@ -10,7 +10,7 @@ Swift Package Manager, in `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/BrantaOps/branta-swift.git", from: "4.7.0"),
+    .package(url: "https://github.com/BrantaOps/branta-swift.git", from: "4.8.0"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: ["Branta"]),
