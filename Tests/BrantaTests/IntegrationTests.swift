@@ -60,6 +60,9 @@ final class IntegrationTests: XCTestCase {
             ("bitcoin:tb1qshra2mlujc9wfscvn4d8aqpyqgxzl55853xg7s?branta_id=fa05KT1L6zIAYx2sHcImF3R5RilwMAXAvx%2F5u2YVBIdvnp30drV7bszFzvpdoA%2FeluN0PXbsxcsD38twzw4%2BL8MFoHxkGQ%3D%3D&branta_secret=0621110e-1ad6-483d-80b6-78697c9f6896", .match),
             ("ark1qztwuhx7vpytv4dcfeqjsepx3kxstnarelmry2smrfdgt2dv87fas7gtqkk", .match),
             ("sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv", .match),
+            // The docs Spark invoice expires 2027-12-06. A Spark address is only an identity key, so it is never looked up.
+            (sparkInvoice, .match),
+            (sparkAddress, .unknown),
             ("bitcoin:bc1q6745z6cy3u0k9nprurh3x804c4r7u3u8vxca2n?lightning=lnbc10u1p4w23tzpp5s6jc8gvun27un7g7q9kmh2vak78r83766heesd9fepa5s56hrpsqdqhgfexzmn5vys8xarpva5kuecxq97zvuqsp5gt4k9wwdgf85g066a05zrnlkh3jc2ng3mh9mw6yw7z03l4kmqzys9qypsqqcqpf7pk6xjfksy8sqhv24es2qgtp0e88wvt2gdv2zceealhjwh0memhzktgnfhdvzc9a6kt74w5jf5c8v9t20k38snawrgngr0sjw9a58fqqn9lwtq&branta_id=NxkrlFgIvGg6f8YZmFAf8qTUza8nXfn%2Bb9H3W7czFAo5Lp4cSpgRSmJgx7P9vaOYu7lkP6XXKvTshQfkXxxRrxJ%2BE7zdpA%3D%3D&branta_secret=6acf2637-511a-4b89-ba2c-f5914d7e669c", .match),
             ("ethereum:0xc2132d05d31c914a87c6611c10748aeb04b58e8f@137/transfer?address=0x278297528c32eCa01295B0d2135984d3442ec963&uint256=50000000&branta_id=4WYE9J4TjNitdX7AL%2Fw7frpYdKGwSKHCS5zpFXl%2FlQGwpsQi4%2Fgv5MxgujPFzYMbIKqg2rtyYGpzJCllEA6Qudbi7lLkiA%3D%3D&branta_secret=c0fab1ee-1526-4efa-b991-9ee138a44cd2", .match),
             ("ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B&uint256=50000000&branta_id=8rnGGWZcg%2Fg3He1OK6yZ6OLOEyusldwIDaoPImRzWjoUGguyXKotuF8ZlGbCZN9TRqx3PdXjvHDdwffdVvIZxmZ00xJvxA%3D%3D&branta_secret=0515039f-2c31-4467-b62a-4e919079a44e", .match),
@@ -105,6 +108,30 @@ final class IntegrationTests: XCTestCase {
         for (qr, status) in cases {
             try await check(.staging, qr, status)
         }
+    }
+
+    // The docs example expires 2027-12-06. A Spark address is only an identity key, so it is never looked up.
+    private let sparkInvoice =
+        "spark1pgssynwnuajy2r67vwxc9uur5zx5l6rnpx2k6mkk5nzdmxx35fve2u5gzf2ssqgjzqq6yjrrzlq8q54wj53nhqakktjz5r2ev4kxcmmhypmk7unvvssr5psgelzd9kqxrg5q5gpjqmynkf9y6x82r8g2ngsnyp9093l8ffk3d36ntnzax0k2ftg7egfqgqta0pqp5sqvrjekqrz3wket4dtskkx6dh6cqea7zmqhnej0yfn9ja0ak3cnh4cct87xns376p3ecu86tulkzd2yp5d25mmwvvzk44m790nrkfvpvwrd8jv"
+    private let sparkAddress = "spark1pgssyuuuhnrrdjswal5c3s3rafw9w3y5dd4cjy3duxlf7hjzkp0rqx6dj6mrhu"
+
+    /// The docs Spark invoice binds `spark_invoice` only. The address example is in the list above and is `unknown`.
+    func testStagingSparkInvoiceBindsOnlySparkInvoice() async throws {
+        let result = try await service(.staging).verify(sparkInvoice)
+        XCTAssertEqual(result.status, .match)
+        XCTAssertEqual(result.matchedDestinations.map(\.type), [.sparkInvoice])
+        XCTAssertEqual(result.matchedDestinations.map(\.value), [sparkInvoice])
+    }
+
+    func testStagingUppercaseSparkInvoiceMatches() async throws {
+        let result = try await service(.staging).verify(sparkInvoice.uppercased())
+        XCTAssertEqual(result.status, .match)
+    }
+
+    func testStagingSparkAddressIsUnknown() async throws {
+        let result = try await service(.staging).verify(sparkAddress)
+        XCTAssertEqual(result.status, .unknown)
+        XCTAssertTrue(result.payments.isEmpty)
     }
 
     /// The native ETH staging example binds `eth_ethereum` only, with the recipient as written.

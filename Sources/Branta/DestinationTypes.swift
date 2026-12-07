@@ -6,6 +6,7 @@ public enum DestinationType: String, Sendable, Equatable, Codable {
     case bolt11 = "bolt11"
     case arkAddress = "ark_address"
     case silentPayment = "silent_payment"
+    case sparkInvoice = "spark_invoice"
     case usdtPolygon = "usdt_polygon"
     case usdcPolygon = "usdc_polygon"
     case usdtEthereum = "usdt_ethereum"
@@ -148,10 +149,33 @@ func isSilentPayment(_ value: String) -> Bool {
     return lower.hasPrefix("sp1") || lower.hasPrefix("tsp1")
 }
 
+/// A Spark invoice is more than 100 characters. A Spark address is 68 to 70 and has no signature.
+private let sparkInvoiceMinLength = 101
+
+/// A Bech32 data character, in either letter case. Only A–Z are folded.
+private func isBech32Character(_ byte: UInt8) -> Bool {
+    let folded = byte >= 0x41 && byte <= 0x5A ? byte | 0x20 : byte
+    return "qpzry9x8gf2tvdw0s3jn54khce6mua7l".utf8.contains(folded)
+}
+
+/// A signed Spark invoice (sats or a Spark token): one of `spark1`, `sparkrt1`, `sparkt1`, `sparks1`, or `sparkl1`,
+/// then only Bech32 characters, in any letter case, and more than 100 characters in all. A Spark address, which is only an
+/// identity key, is not one. The checksum and signature are the wallet's job, so they are not checked here.
+func isSparkInvoice(_ value: String) -> Bool {
+    let bytes = Array(value.utf8)
+    guard bytes.count >= sparkInvoiceMinLength else { return false }
+    let lower = bytes.prefix(8).map { $0 >= 0x41 && $0 <= 0x5A ? $0 | 0x20 : $0 }
+    let prefixes = ["spark1", "sparkrt1", "sparkt1", "sparks1", "sparkl1"]
+    guard let prefix = prefixes.first(where: { lower.starts(with: Array($0.utf8)) }) else { return false }
+    return bytes.dropFirst(prefix.utf8.count).allSatisfy(isBech32Character)
+}
+
+/// bolt11, Ark, silent payments, and Spark invoices encrypt with a key derived from the value.
 func derivedKeyType(of value: String) -> DestinationType? {
     if isBolt11(value) { return .bolt11 }
     if isArk(value) { return .arkAddress }
     if isSilentPayment(value) { return .silentPayment }
+    if isSparkInvoice(value) { return .sparkInvoice }
     return nil
 }
 
