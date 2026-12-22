@@ -59,13 +59,6 @@ public final class PaymentBuilder {
         return self
     }
 
-    /// Deprecated alias. Delegates to `setBrand`.
-    @available(*, deprecated, renamed: "setBrand")
-    @discardableResult
-    public func setChildPlatform(name: String, logoURL: String? = nil, logoLightURL: String? = nil) -> PaymentBuilder {
-        setBrand(name: name, logoURL: logoURL, logoLightURL: logoLightURL)
-    }
-
     public func build() -> Payment {
         Payment(
             description: description,

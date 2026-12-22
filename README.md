@@ -10,7 +10,7 @@ Swift Package Manager, in `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/BrantaOps/branta-swift.git", from: "4.8.0"),
+    .package(url: "https://github.com/BrantaOps/branta-swift.git", from: "5.0.0"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: ["Branta"]),
@@ -67,6 +67,36 @@ let added = try await service.addPayment(payment)
 ```
 
 `addPayment` accepts the types on [Destination types](https://developer.branta.pro/destination-types).
+
+### API key and environment
+
+A key starts with the environment that issued it: `branta_live_` (Production), `branta_staging_` (Staging), `branta_dev_` (Localhost). If it does not match `environment`, `addPayment` throws before sending anything, and `isAPIKeyValid` returns `false`.
+
+```swift
+do {
+    _ = try await service.addPayment(payment)
+} catch let error as BrantaPaymentError where error.reason == .apiKeyWrongEnvironment {
+    // "This API key was issued for Production but the SDK is set to Staging. ..."
+}
+```
+
+A key with no prefix is not checked. An unset `environment` is staging.
+
+### Timeout
+
+Each HTTP call times out after 30 seconds. Set another limit, in seconds, with the throwing initializer:
+
+```swift
+let service = try BrantaService(options: BrantaApiOptions(environment: .production), timeout: 10)
+```
+
+A lookup that times out is `incomplete`. A post that times out throws.
+
+### Upgrading from 4.x
+
+- Use a key that matches the environment.
+- Replace `setChildPlatform` with `setBrand`, and `payment.childPlatform` with `payment.brand`.
+- Hosts are now `api.branta.pro` and `api.staging.branta.pro`. Set `environment` and do not hard-code a host.
 
 ### HMAC signing
 

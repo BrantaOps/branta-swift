@@ -17,7 +17,7 @@ Invariants that break silently. Check them before you change `verify` or `addPay
 - `Tests/Fixtures/native-eth-uris.json` is the native ETH URI vector list shared by every Branta SDK. Change a vector in all of them together.
 - `Tests/Fixtures/spark-invoices.json` is the Spark invoice list shared by every Branta SDK: parse vectors (what is and is not an invoice) and the derived-key vector (secret and ciphertext). Change a vector in all of them together.
 - `Tests/Fixtures/brand-lookups.json` is the shared-key brand lookup list shared by every Branta SDK: the raw GET body and what `verify` must expose. Change a case in all of them together.
-- Keep parity with every 4.x Branta SDK. A public method added or changed here is mirrored in each of them.
+- Keep parity with every 5.x Branta SDK. A public method added or changed here is mirrored in each of them.
 
 ## Swift specifics
 
@@ -25,7 +25,10 @@ Invariants that break silently. Check them before you change `verify` or `addPay
 - Acronym casing follows Swift: `verifyURL`, `isAPIKeyValid`.
 - `DestinationType` is only what `addPayment` accepts. There is no `usdc_ton`. It waits on a named TON USDC jetton master.
 - `hmacSecret` signs `POST /v2/payments` for platforms with Require HMAC on. It is not deprecated. For parent platforms, a shared `apiKey` plus `setBrand` replaces the deprecated per-client HMAC flow.
-- `setBrand` is the method and the wire field is `brand` (`name`, `logo_url`, `logo_light_url`). `setChildPlatform` and `Payment.childPlatform` stay only as `@available(*, deprecated)` aliases. The alias delegates to `setBrand`. Never send `child_platform`. Parsing accepts `brand` or `child_platform` (`brand` wins). Internal code uses `effectiveBrand` and never calls the deprecated names.
+- `setBrand` is the method and the wire field is `brand` (`name`, `logo_url`, `logo_light_url`). `setChildPlatform`, `Payment.childPlatform`, and `effectiveBrand` were removed in 5.0. Only `brand` is read and sent. Parsing ignores `child_platform`.
+- Hosts: production `https://api.branta.pro`, staging `https://api.staging.branta.pro`, localhost `http://localhost:3000`. Unset environment means staging.
+- A prefixed key (`branta_live_` Production, `branta_staging_` Staging, `branta_dev_` Localhost) that does not match the environment makes `addPayment` throw `BrantaPaymentError` with `reason == .apiKeyWrongEnvironment`, and `isAPIKeyValid` return `false`, before any request. Unprefixed keys are not checked. The message never contains the key. `verify` uses no key.
+- `BrantaService(options:timeout:)` throws for a timeout that is not positive and finite. Default 30 seconds. A lookup that times out is `incomplete`. A post that times out throws.
 
 ## Commands
 

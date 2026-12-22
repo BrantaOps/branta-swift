@@ -1,5 +1,15 @@
 import Foundation
 
+/// Wall-clock limit for each HTTP call, in seconds, when none is set.
+let defaultHTTPTimeout: TimeInterval = 30
+
+/// `timeout` must be a positive, finite number of seconds.
+func validateTimeout(_ timeout: TimeInterval) throws {
+    guard timeout.isFinite, timeout > 0 else {
+        throw BrantaPaymentError(message: "Branta: timeout must be a positive number of seconds.")
+    }
+}
+
 struct HTTPResult {
     var body: Data
     var statusCode: Int
@@ -15,7 +25,7 @@ struct URLSessionTransport: HTTPTransporting {
     let session: URLSession
     let timeout: TimeInterval
 
-    init(timeout: TimeInterval = 30) {
+    init(timeout: TimeInterval = defaultHTTPTimeout) {
         self.timeout = timeout
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
@@ -88,6 +98,9 @@ final class BrantaClient: BrantaClienting {
         guard let apiKey = resolvedAPIKey(defaults: defaultOptions, override: options) else {
             throw BrantaPaymentError(message: "Unauthorized")
         }
+        if let message = wrongEnvironmentMessage(apiKey: apiKey, defaults: defaultOptions, override: options) {
+            throw BrantaPaymentError(message: message, reason: .apiKeyWrongEnvironment)
+        }
         let body = try WireCoding.encode(payment)
         let bodyText = String(data: body, encoding: .utf8) ?? ""
         let urlString = "\(baseURL)/v2/payments"
@@ -120,6 +133,10 @@ final class BrantaClient: BrantaClienting {
         guard let apiKey = resolvedAPIKey(defaults: defaultOptions, override: options) else {
             throw BrantaPaymentError(message: "Unauthorized")
         }
+        // A key issued for another environment is not valid here. Skip the request.
+        if wrongEnvironmentMessage(apiKey: apiKey, defaults: defaultOptions, override: options) != nil {
+            return false
+        }
         guard let url = URL(string: "\(baseURL)/v2/api-keys/health-check") else {
             throw BrantaPaymentError(message: "Invalid response")
         }
@@ -149,8 +166,8 @@ final class BrantaClient: BrantaClienting {
             try check(payment.platformLogoLightURL, "platformLogoLightURL")
             try check(payment.parentPlatform?.logoURL, "parentPlatform.logoURL")
             try check(payment.parentPlatform?.logoLightURL, "parentPlatform.logoLightURL")
-            try check(payment.effectiveBrand?.logoURL, "brand.logoURL")
-            try check(payment.effectiveBrand?.logoLightURL, "brand.logoLightURL")
+            try check(payment.brand?.logoURL, "brand.logoURL")
+            try check(payment.brand?.logoLightURL, "brand.logoLightURL")
         }
     }
 }

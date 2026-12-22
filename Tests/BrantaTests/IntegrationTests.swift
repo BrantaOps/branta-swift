@@ -163,7 +163,7 @@ final class IntegrationTests: XCTestCase {
     func testStagingBrandWithALogoIsTheMainCardWithBrantaAsTheParent() async throws {
         let payment = try await onlyStagingPayment(stagingBrandWithLogo)
         XCTAssertEqual(payment.platform, "Acme Coffee")
-        XCTAssertTrue(try XCTUnwrap(payment.platformLogoURL).hasPrefix("https://staging.guardrail.branta.pro/"))
+        XCTAssertTrue(try XCTUnwrap(payment.platformLogoURL).hasPrefix("https://api.staging.branta.pro/"))
         XCTAssertNil(payment.platformLogoLightURL)
         XCTAssertEqual(payment.parentPlatform?.name, "Branta")
     }
