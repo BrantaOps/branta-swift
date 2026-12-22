@@ -40,7 +40,7 @@ enum WireCoding {
         if let platform = payment.platform { object["platform"] = platform }
         if let logo = payment.platformLogoURL { object["platform_logo_url"] = logo }
         if let logo = payment.platformLogoLightURL { object["platform_logo_light_url"] = logo }
-        if let brand = payment.effectiveBrand { object["brand"] = platformObject(brand) }
+        if let brand = payment.brand { object["brand"] = platformObject(brand) }
         return object
     }
 
@@ -80,7 +80,7 @@ enum WireCoding {
             }
             return destination(from: dictionary)
         }
-        let brand = platform(from: object["brand"]) ?? platform(from: object["child_platform"])
+        let brand = platform(from: object["brand"])
         return Payment(
             description: object["description"] as? String,
             destinations: destinations,

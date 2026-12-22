@@ -58,8 +58,6 @@ final class ClientTests: XCTestCase {
             (#"[{"destinations": \#(destinations), "parent_platform": {"logo_light_url": "\#(otherOrigin)/logo-light.png"}}]"#, "parentPlatform.logoLightURL"),
             (#"[{"destinations": \#(destinations), "brand": {"logo_url": "\#(otherOrigin)/logo.png"}}]"#, "brand.logoURL"),
             (#"[{"destinations": \#(destinations), "brand": {"logo_light_url": "\#(otherOrigin)/logo-light.png"}}]"#, "brand.logoLightURL"),
-            (#"[{"destinations": \#(destinations), "child_platform": {"logo_url": "\#(otherOrigin)/logo.png"}}]"#, "brand.logoURL"),
-            (#"[{"destinations": \#(destinations), "child_platform": {"logo_light_url": "\#(otherOrigin)/logo-light.png"}}]"#, "brand.logoLightURL"),
         ]
         for (json, field) in cases {
             do {
@@ -81,7 +79,7 @@ final class ClientTests: XCTestCase {
             "parent_platform": {"logo_url": "\(sameOrigin)/c.png", "logo_light_url": "\(sameOrigin)/d.png"},
             "brand": {"logo_url": "\(sameOrigin)/e.png"}
           },
-          {"destinations": \(destinations), "child_platform": {"logo_url": "\(sameOrigin)/f.png"}},
+          {"destinations": \(destinations), "child_platform": {"logo_url": "\(otherOrigin)/ignored.png"}},
           {"destinations": \(destinations)}
         ]
         """

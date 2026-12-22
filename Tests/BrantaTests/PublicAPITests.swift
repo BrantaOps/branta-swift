@@ -21,7 +21,7 @@ final class PublicAPITests: XCTestCase {
         XCTAssertNil(DestinationType(rawValue: "usdc_ton"))
 
         XCTAssertEqual(VerifyStatus.match.rawValue, "match")
-        XCTAssertEqual(BrantaEnvironment.staging.url, "https://staging.guardrail.branta.pro")
+        XCTAssertEqual(BrantaEnvironment.staging.url, "https://api.staging.branta.pro")
 
         let options = BrantaApiOptions(environment: .localhost, apiKey: "k")
         let service = BrantaService(options: options)
@@ -51,24 +51,6 @@ final class PublicAPITests: XCTestCase {
 
         let direct = Payment(destinations: [], brand: Platform(name: "Direct"))
         XCTAssertEqual(direct.brand?.name, "Direct")
-    }
-
-    @available(*, deprecated)
-    func testDeprecatedChildPlatformAliasStillCompiles() {
-        let payment = PaymentBuilder()
-            .setChildPlatform(name: "Old", logoURL: "https://example.com/o.png")
-            .build()
-        XCTAssertEqual(payment.brand?.name, "Old")
-        XCTAssertEqual(payment.childPlatform?.name, "Old")
-        XCTAssertEqual(payment.childPlatform?.logoURL, "https://example.com/o.png")
-
-        var assigned = Payment()
-        assigned.childPlatform = Platform(name: "Assigned")
-        XCTAssertEqual(assigned.childPlatform?.name, "Assigned")
-        XCTAssertNil(assigned.brand)
-
-        let initialized = Payment(childPlatform: Platform(name: "Init"))
-        XCTAssertEqual(initialized.childPlatform?.name, "Init")
     }
 
     func testPublicInitDoesNotRequireDeprecatedHMAC() {

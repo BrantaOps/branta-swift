@@ -23,6 +23,17 @@ public final class BrantaService {
         self.secretGenerator = GuidSecretGenerator()
     }
 
+    /// `timeout` is the wall-clock limit for each HTTP call (`verify`, `addPayment`, `isAPIKeyValid`), in seconds.
+    /// It must be a positive, finite number, or this throws. The default is 30. A lookup that times out is
+    /// `incomplete`. A post that times out throws.
+    public init(options: BrantaApiOptions = BrantaApiOptions(), timeout: TimeInterval) throws {
+        try validateTimeout(timeout)
+        self.defaultOptions = options
+        self.client = BrantaClient(defaultOptions: options, transport: URLSessionTransport(timeout: timeout))
+        self.aes = AESEncryptionService()
+        self.secretGenerator = GuidSecretGenerator()
+    }
+
     init(
         options: BrantaApiOptions?,
         client: BrantaClienting,
@@ -55,9 +66,6 @@ public final class BrantaService {
     /// Encrypts a copy of `payment` and posts that copy. A failed post leaves the caller's payment plaintext.
     public func addPayment(_ payment: Payment, options: BrantaApiOptions? = nil) async throws -> AddPaymentResult {
         var submitted = payment
-        // Normalize an old-style `childPlatform` into `brand` on the copy only.
-        submitted.brand = submitted.effectiveBrand
-        submitted.legacyChildPlatform = nil
         foldDescriptionIntoMetadata(&submitted)
 
         var dek: String?

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-22
+
+### Changed
+- **Breaking:** `BrantaEnvironment` hosts. Production is `https://api.branta.pro` and staging is `https://api.staging.branta.pro`. They were `https://guardrail.branta.pro` and `https://staging.guardrail.branta.pro`. Localhost is unchanged. An unset environment is still staging.
+- **Breaking:** an API key issued for one environment is rejected in another, before any request. A key is `branta_live_…` (Production), `branta_staging_…` (Staging), or `branta_dev_…` (Localhost). If the prefix does not match the environment, `addPayment` throws a `BrantaPaymentError` whose `reason` is `.apiKeyWrongEnvironment` (`api_key_wrong_environment`), and `isAPIKeyValid` returns `false`. The message never contains the key. A key with no prefix, issued before prefixes existed, is not checked. `verify` sends no key and is unchanged.
+
+### Added
+- `BrantaPaymentError.reason`, a `BrantaPaymentErrorReason?`. It is `nil` except for `.apiKeyWrongEnvironment`. `BrantaPaymentError(message:)` still compiles.
+- `BrantaService(options:timeout:)`, which throws, sets the wall-clock limit for each HTTP call in seconds. It must be positive and finite. The default is 30. A lookup that times out is `incomplete`. A post that times out throws.
+
+### Removed
+- `Payment.childPlatform`, `PaymentBuilder.setChildPlatform`, and the deprecated `Payment` initializer that took `childPlatform:`. Use `brand` and `setBrand`. The SDK ignores `child_platform` in a response.
+
+### Upgrading from 4.x
+- Use a key that matches the environment, or change the environment. Check for `.apiKeyWrongEnvironment` to tell this apart from other failures.
+- Replace `setChildPlatform(name:logoURL:logoLightURL:)` with `setBrand(name:logoURL:logoLightURL:)`, and `payment.childPlatform` with `payment.brand`.
+- Stop pinning the old `guardrail.branta.pro` hosts. Set `environment` and the SDK picks the host.
+- Raise the dependency to `from: "5.0.0"`.
+
 ## [4.8.0] - 2026-12-07
 
 ### Added
