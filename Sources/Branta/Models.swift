@@ -89,6 +89,7 @@ public struct VerifyResult {
     public var payments: [Payment]
     /// Decrypted rails that bound the scan on `match` (token is on `type`, not the URI scheme).
     public var matchedDestinations: [Destination]
+    /// Empty when there is nothing safe to link, such as a raw on-chain address. Show no link then.
     public var verifyURL: String
 
     public init(
