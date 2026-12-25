@@ -53,13 +53,12 @@ public final class BrantaService {
     /// GET body is `incomplete`. A logo URL on the wrong origin still throws.
     public func verify(_ input: String, options: BrantaApiOptions? = nil) async throws -> VerifyResult {
         let parser = QRParser(input)
-        let lookup = errorLookup(parser)
         do {
             return try await verifyParsed(parser, options: options)
         } catch LookupFailure.tampered {
-            return VerifyResult(status: .tampered, verifyURL: buildVerifyURL(options: options, paymentLookup: lookup))
+            return VerifyResult(status: .tampered, verifyURL: unresolvedVerifyURL(parser, options: options))
         } catch LookupFailure.incomplete {
-            return VerifyResult(status: .incomplete, verifyURL: buildVerifyURL(options: options, paymentLookup: lookup))
+            return VerifyResult(status: .incomplete, verifyURL: unresolvedVerifyURL(parser, options: options))
         }
     }
 
@@ -143,10 +142,9 @@ public final class BrantaService {
 
     private func verifyParsed(_ parser: QRParser, options: BrantaApiOptions?) async throws -> VerifyResult {
         let expectedOnChain = try uniformOnChainAddress(parser)
-        let lookup = errorLookup(parser)
 
         if parser.hasUnverifiableInstruction {
-            return VerifyResult(status: .unknown, verifyURL: buildVerifyURL(options: options, paymentLookup: lookup))
+            return VerifyResult(status: .unknown, verifyURL: unresolvedVerifyURL(parser, options: options))
         }
 
         if parser.isOnChainZK() {
@@ -154,7 +152,7 @@ public final class BrantaService {
                 derivedKeyType(of: destination.value) == nil ? nil : destination.value
             }
             if (expectedOnChain ?? "").isEmpty && additional.isEmpty {
-                return VerifyResult(status: .unknown, verifyURL: buildVerifyURL(options: options, paymentLookup: lookup))
+                return VerifyResult(status: .unknown, verifyURL: unresolvedVerifyURL(parser, options: options))
             }
             let (payments, verifyURL) = try await lookupByBrantaID(
                 lookupValue: parser.onChainEncryptionText,
@@ -169,7 +167,7 @@ public final class BrantaService {
 
         let destination = parser.destination ?? ""
         if derivedKeyType(of: destination) == nil {
-            return VerifyResult(status: .unknown, verifyURL: buildVerifyURL(options: options, paymentLookup: destination))
+            return VerifyResult(status: .unknown, verifyURL: unresolvedVerifyURL(parser, options: options))
         }
 
         let (payments, verifyURL) = try await lookupByDerivedKey(destination, options: options)
@@ -211,7 +209,7 @@ public final class BrantaService {
 
     private func lookupByDerivedKey(_ destinationValue: String, options: BrantaApiOptions?) async throws -> ([Payment], String) {
         let normalized = destinationValue.lowercased()
-        let lookupValue = try aes.encrypt(value: normalized, secret: normalizedHash(normalized), deterministicNonce: true)
+        let lookupValue = try derivedLookupValue(normalized)
         var payments = try await client.getPayments(destinationValue: lookupValue, options: options)
         var keys: [(String, String)] = []
         var bound: [Payment] = []
@@ -221,6 +219,27 @@ public final class BrantaService {
             }
         }
         return (bound, buildVerifyURL(options: options, paymentLookup: lookupValue, keys: keys))
+    }
+
+    private func derivedLookupValue(_ normalizedDestination: String) throws -> String {
+        try aes.encrypt(
+            value: normalizedDestination,
+            secret: normalizedHash(normalizedDestination),
+            deterministicNonce: true
+        )
+    }
+
+    /// The link for a result that did not come back from a lookup. It carries `branta_id` or an encrypted value, never a
+    /// readable destination, because opening the link sends its path to Branta. Empty when there is neither.
+    private func unresolvedVerifyURL(_ parser: QRParser, options: BrantaApiOptions?) -> String {
+        if !parser.onChainEncryptionText.isEmpty {
+            return buildVerifyURL(options: options, paymentLookup: parser.onChainEncryptionText)
+        }
+
+        guard let destination = parser.destination, derivedKeyType(of: destination) != nil else { return "" }
+        // If encryption fails, a missing link is better than a readable one, and the status still stands.
+        guard let lookupValue = try? derivedLookupValue(destination.lowercased()) else { return "" }
+        return buildVerifyURL(options: options, paymentLookup: lookupValue)
     }
 
     private func uniformOnChainAddress(_ parser: QRParser) throws -> String? {
@@ -325,11 +344,6 @@ public final class BrantaService {
     private func putIfAbsent(id: String?, key: String, into keys: inout [(String, String)]) {
         guard let id, !id.isEmpty, !keys.contains(where: { $0.0 == id }) else { return }
         keys.append((id, key))
-    }
-
-    private func errorLookup(_ parser: QRParser) -> String {
-        if !parser.onChainEncryptionText.isEmpty { return parser.onChainEncryptionText }
-        return parser.destination ?? ""
     }
 
     private func matchedDestinationsFrom(_ payments: [Payment]) -> [Destination] {

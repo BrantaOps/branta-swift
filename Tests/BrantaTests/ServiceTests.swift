@@ -108,8 +108,7 @@ final class ServiceTests: XCTestCase {
         XCTAssertEqual(result.status, .unknown)
         XCTAssertTrue(result.payments.isEmpty)
         XCTAssertTrue(client.gets.isEmpty)
-        XCTAssertTrue(result.verifyURL.contains("/v2/verify/\(addr)"))
-        XCTAssertFalse(result.verifyURL.contains("#"))
+        XCTAssertEqual(result.verifyURL, "")
     }
 
     func testTestnetAddressIsUnknownWithoutLookup() async throws {
@@ -134,7 +133,7 @@ final class ServiceTests: XCTestCase {
         let result = try await service.verify(invoice)
         XCTAssertEqual(result.status, .tampered)
         XCTAssertTrue(result.payments.isEmpty)
-        XCTAssertEqual(result.verifyURL, "http://localhost:3000/v2/verify/\(invoice)")
+        XCTAssertEqual(result.verifyURL, "http://localhost:3000/v2/verify/enc%3A\(invoice)")
     }
 
     func testBolt11MatchIsCaseInsensitive() async throws {
@@ -187,7 +186,83 @@ final class ServiceTests: XCTestCase {
         client.getImpl = { _, _ in throw LookupFailure.incomplete }
         let result = try await service.verify(invoice)
         XCTAssertEqual(result.status, .incomplete)
-        XCTAssertEqual(result.verifyURL, "http://localhost:3000/v2/verify/\(invoice)")
+        XCTAssertEqual(result.verifyURL, "http://localhost:3000/v2/verify/enc%3A\(invoice)")
+    }
+
+    func testUnresolvedScansWithNothingEncryptedHaveNoVerifyURL() async throws {
+        let inputs = [addr, "bitcoin:\(addr)", "0x1111111111111111111111111111111111111111", "not a payment"]
+        for input in inputs {
+            let result = try await service.verify(input)
+            XCTAssertEqual(result.status, .unknown, input)
+            XCTAssertEqual(result.verifyURL, "", input)
+        }
+        XCTAssertTrue(client.gets.isEmpty)
+    }
+
+    func testUnresolvedScanWithABrantaIDLinksIt() async throws {
+        let withoutSecret = try await service.verify("bitcoin:\(addr)?branta_id=cipher-id")
+        XCTAssertEqual(withoutSecret.status, .unknown)
+        XCTAssertEqual(withoutSecret.verifyURL, "http://localhost:3000/v2/verify/cipher-id")
+
+        client.getImpl = { _, _ in throw LookupFailure.incomplete }
+        let incomplete = try await service.verify("bitcoin:\(addr)?branta_id=cipher-id&branta_secret=the-secret")
+        XCTAssertEqual(incomplete.status, .incomplete)
+        XCTAssertEqual(incomplete.verifyURL, "http://localhost:3000/v2/verify/cipher-id")
+    }
+
+    func testIncompleteDerivedKeyLookupLinksTheEncryptedValue() async throws {
+        client.getImpl = { _, _ in throw LookupFailure.incomplete }
+        let real = BrantaService(
+            options: BrantaApiOptions(environment: .localhost),
+            client: client,
+            aes: AESEncryptionService(),
+            secretGenerator: FakeSecrets([])
+        )
+        let destinations = [
+            invoice,
+            "ark1qexample",
+            "sp1qqexample",
+            "spark1" + String(repeating: "q", count: 100),
+        ]
+        for destination in destinations {
+            client.gets.removeAll()
+            let result = try await real.verify(destination.uppercased())
+            XCTAssertEqual(result.status, .incomplete, destination)
+            let lookup = try AESEncryption.encrypt(
+                value: destination,
+                secret: normalizedHash(destination),
+                deterministicNonce: true
+            )
+            XCTAssertEqual(client.gets, [lookup], destination)
+            XCTAssertEqual(result.verifyURL, "http://localhost:3000/v2/verify/\(pathEscape(lookup))", destination)
+        }
+    }
+
+    func testUnverifiableInstructionWithAnInvoiceLinksTheEncryptedValue() async throws {
+        let result = try await service.verify("lightning:\(invoice.uppercased())?lno=lno1qqq")
+        XCTAssertEqual(result.status, .unknown)
+        XCTAssertTrue(client.gets.isEmpty)
+        XCTAssertEqual(result.verifyURL, "http://localhost:3000/v2/verify/enc%3A\(invoice)")
+    }
+
+    func testEncryptionFailureLeavesNoVerifyURLAndKeepsTheStatus() async throws {
+        aes.encryptImpl = { _, _, _ in throw AESError(message: "Encryption failed") }
+        let unknown = try await service.verify("lightning:\(invoice)?lno=lno1qqq")
+        XCTAssertEqual(unknown.status, .unknown)
+        XCTAssertEqual(unknown.verifyURL, "")
+
+        // The lookup encrypts once, then encrypting for the link fails.
+        var calls = 0
+        aes.encryptImpl = { _, _, _ in
+            calls += 1
+            if calls > 1 { throw AESError(message: "Encryption failed") }
+            return "lookup"
+        }
+        client.getImpl = { _, _ in throw LookupFailure.incomplete }
+        let incomplete = try await service.verify(invoice)
+        XCTAssertEqual(incomplete.status, .incomplete)
+        XCTAssertEqual(incomplete.verifyURL, "")
+        XCTAssertEqual(calls, 2)
     }
 
     func testMalformedLookupIsIncomplete() async throws {

@@ -26,7 +26,8 @@ final class IntegrationTests: XCTestCase {
     private func check(_ environment: BrantaEnvironment, _ qr: String, _ status: VerifyStatus) async throws {
         let result = try await service(environment).verify(qr)
         XCTAssertEqual(result.status, status, qr)
-        XCTAssertFalse(result.verifyURL.isEmpty)
+        // Every `unknown` case here has nothing encrypted to link, so its link is empty.
+        XCTAssertEqual(result.verifyURL.isEmpty, status == .unknown, qr)
         if status == .match {
             XCTAssertFalse(result.payments.isEmpty)
         } else {
